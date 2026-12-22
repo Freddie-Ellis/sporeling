@@ -2,7 +2,7 @@
 
 ## Project
 A 2D lattice-Boltzmann world in JAX whose spores learn by RL within a lifetime and evolve across generations, later
-shown live on the pinnit site. `README.md` holds the plan and status, `docs/laws.md` the laws of the world.
+shown live on the pinnit site. `docs/handoff.md` holds the plan and status, `docs/laws.md` the laws of the world.
 
 ## What the user wants from the world
 - As much freedom for the spores to explore and find their own strategies as possible: no reward shaping, no scripted
