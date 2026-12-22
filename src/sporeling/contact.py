@@ -1,16 +1,17 @@
-"""Spores touching each other: finding neighbours, pushing apart, stabbing, and passing energy by mouth."""
+"""Spores touching each other: finding neighbours, pushing apart, biting, stabbing and sticking."""
 
 from typing import NamedTuple
 
 import jax
 import jax.numpy as jnp
 
-from sporeling.body import MAX_FIN, MAX_LENGTH, MAX_RADIUS, MAX_REACH, Body, Motion, direction, half_axes, pose, sharpness
+from sporeling.body import MAX_FIN, MAX_LENGTH, MAX_RADIUS, MAX_REACH, N_PARTS, Body, Motion, Pose, direction, half_axes, pose, sharpness
 from sporeling.config import WorldConfig
 from sporeling.grid import add_at
 
 N_NEAR: int = 12  # closest neighbours each spore can touch at once
 PER_BIN: int = 12  # spores noticed in one search bin; more than this in one spot are missed
+GLUE_REACH: float = 1.5  # cells: a gap that glue still pulls across
 BIN: float = MAX_REACH + MAX_RADIUS * MAX_LENGTH**0.5 + 1.8  # cells: the longest limb, the trunk it stabs and one decision's movement
 
 
@@ -26,13 +27,14 @@ class Touch(NamedTuple):
 
     side: jax.Array  # (n, 2) direction of the contact in the spore's own frame (ahead, left), by depth
     size: jax.Array  # (n,) how much bigger the one at its mouth is, 0 if none
-    bitten: jax.Array  # (n,) strength of the bites on it, less the energy it was given, over the last decision
+    bitten: jax.Array  # (n,) strength of the bites on it over the last decision
     mouth_on: jax.Array  # (n,) place of the spore at its mouth
-    mouthful: jax.Array  # (n,) strength of its bite on that spore, or the energy it gave to it if negative
+    mouthful: jax.Array  # (n,) strength of its bite on that spore
     mauling: jax.Array  # (n,) strength of its bite on a resting spore, in the same units
     mauled: jax.Array  # (n,) total of such bites on this spore, and of stabs
     stabbing: jax.Array  # (n,) wounds its spikes gave
     at_mouth: jax.Array  # (n,) whether anyone is within reach of its mouth
+    held: jax.Array  # (n,) how firmly others stick to it, added up
     torn: jax.Array  # (n,) new wounds from stabs and bites, in the energy they will take to heal
 
 
@@ -73,6 +75,14 @@ def reach_towards(body: Body, heading: jax.Array, way: jax.Array) -> jax.Array:
     return a * b / jnp.sqrt((b * ahead) ** 2 + (a * left) ** 2 + 1e-9)
 
 
+def _edge(body: Body, heading: jax.Array, index: jax.Array, way: jax.Array) -> jax.Array:
+    """How far the trunks of the spores at `index`, of any shape, extend towards unit vectors of that shape and (2,)."""
+    a, b = (axis[index] for axis in half_axes(body))
+    ahead = (way * direction(heading[index])).sum(axis=-1)
+    left = (way * direction(heading[index] + jnp.pi / 2)).sum(axis=-1)
+    return a * b / jnp.sqrt((b * ahead) ** 2 + (a * left) ** 2 + 1e-9)
+
+
 def _pick(tree: Body, index: jax.Array) -> Body:
     return jax.tree.map(lambda leaf: leaf[index], tree)
 
@@ -93,18 +103,64 @@ def push_apart(body: Body, position: jax.Array, heading: jax.Array, near: Near, 
     return (config.stiffness * overlap[..., None] * way).sum(axis=1)
 
 
-def hold_on(
-    body: Body, position: jax.Array, heading: jax.Array, target: jax.Array, grip: jax.Array, config: WorldConfig
-) -> jax.Array:
-    """Force on each spore from grabs and bites that hold: the mouth of one and the edge of the other are pulled together
-    once a gap opens between them. The hold is at the mouth, so what is held cannot slip round to the side."""
-    lips = position + half_axes(body)[0][:, None] * direction(heading)
-    gap = apart(position[target], lips, config)
+def gap_to(body: Body, position: jax.Array, heading: jax.Array, index: jax.Array, points: jax.Array, config: WorldConfig) -> tuple[jax.Array, jax.Array]:
+    """Distance from each point to the edge of the trunk of the spore at `index`, below 0 inside it, and the way to its middle."""
+    gap = apart(position[index], points, config)
     distance = jnp.maximum(jnp.linalg.norm(gap, axis=-1), 1e-3)
-    way = gap / distance[:, None]
-    edge = reach_towards(_pick(body, target), heading[target], -way[:, None])[:, 0]
-    pull = (config.grab_strength * grip * jnp.clip(distance - edge, 0, 1.5))[:, None] * way
-    return pull - add_at(pull.shape, target, pull)
+    way = gap / distance[..., None]
+    return distance - _edge(body, heading, index, -way), way
+
+
+def against(
+    body: Body, motion: Motion, tips: jax.Array, rock: jax.Array, near: Near, before: jax.Array, sticking: jax.Array, alive: jax.Array, config: WorldConfig
+) -> jax.Array:
+    """What the tip of each part touches, (n, N_PARTS): the place of another spore, n for rock or built matter, or -1 for nothing.
+
+    `tips` are places, `rock` is where they are in something solid, and `before` is what they touched a decision ago. A part that is
+    `sticking` does not let go of a spore until a gap opens that glue cannot bridge.
+    """
+    n = config.n_spores
+    others = jnp.broadcast_to(near.index[:, None], (*tips.shape[:2], N_NEAR))
+    past = jnp.where(near.real[:, None], gap_to(body, motion.position, motion.heading, others, tips[:, :, None], config)[0], jnp.inf)
+    closest = jnp.argmin(past, axis=-1)
+    touched = jnp.where(jnp.min(past, axis=-1) < 0, jnp.take_along_axis(others, closest[..., None], axis=-1)[..., 0], jnp.where(rock, n, -1))
+    held = jnp.clip(before, 0, n - 1)
+    still = sticking & (before >= 0) & (before < n) & alive[held] & (gap_to(body, motion.position, motion.heading, held, tips, config)[0] < GLUE_REACH)
+    return jnp.where(body.size > 0, jnp.where(still, before, touched), -1).astype(jnp.int32)
+
+
+def hold_on(
+    body: Body, position: jax.Array, heading: jax.Array, offsets: jax.Array, held: jax.Array, grip: jax.Array, config: WorldConfig
+) -> jax.Array:
+    """Force on each spore from glue: a tip and the edge of the trunk it holds are pulled together once a gap opens
+    between them, equally both ways. `offsets` are the tips from the middle of their trunk, `held` is as `against` gives it."""
+    other = jnp.clip(held, 0, config.n_spores - 1)
+    past, way = gap_to(body, position, heading, other, position[:, None] + offsets, config)
+    pull = (config.stick_strength * grip * ((held >= 0) & (held < config.n_spores)) * jnp.clip(past, 0, GLUE_REACH))[..., None] * way
+    return pull.sum(axis=1) - add_at((config.n_spores, 2), other, pull)
+
+
+def limbs_apart(body: Body, position: jax.Array, heading: jax.Array, limbs: Pose, near: Near, config: WorldConfig) -> jax.Array:
+    """Force on each spore from limbs in the way of trunks and of other limbs, equal and opposite.
+
+    The middle and tip of each part push on trunks they are in, unless they are sharp and slide in. Two parts push on each other
+    as discs round their middles.
+    """
+    n, sharp = config.n_spores, sharpness(body)
+    points = position[:, None] + jnp.concatenate([limbs.middle, limbs.tip], axis=1)
+    firm = jnp.tile((body.size > 0) * (1 - sharp), 2)
+    others = jnp.broadcast_to(near.index[:, None], (*points.shape[:2], N_NEAR))
+    past, way = gap_to(body, position, heading, others, points[:, :, None], config)
+    shove = (jnp.maximum(-past, 0) * near.real[:, None] * firm[..., None])[..., None] * way
+    push = add_at((n, 2), others, shove) - shove.sum(axis=(1, 2))
+
+    middles = points[:, :N_PARTS]
+    gap = apart(middles[:, :, None, None], middles[near.index][:, None], config)  # (n, N_PARTS, N_NEAR, N_PARTS, 2)
+    distance = jnp.maximum(jnp.linalg.norm(gap, axis=-1), 1e-3)
+    room = 0.25 * (body.size[:, :, None, None] + body.size[near.index][:, None])
+    both = (body.size[:, :, None, None] > 0) & (body.size[near.index][:, None] > 0) & near.real[:, None, :, None]
+    meet = (jnp.maximum(room - distance, 0) * both / distance)[..., None] * gap
+    return config.limb_push * (push + meet.sum(axis=(1, 2, 3)))
 
 
 def _stabs(body: Body, motion: Motion, near: Near, config: WorldConfig) -> jax.Array:
@@ -128,14 +184,13 @@ def _stabs(body: Body, motion: Motion, near: Near, config: WorldConfig) -> jax.A
     return (strength[..., None] * (distance < theirs)).sum(axis=1) * force * near.real * (1 - body.armour[near.index])
 
 
-def trade_energy(
-    body: Body, motion: Motion, energy: jax.Array, awake: jax.Array, mouth: jax.Array, near: Near, config: WorldConfig
-) -> tuple[jax.Array, Touch]:
-    """Bites and gifts over one decision: the change in each spore's energy, and what everyone feels.
+def bite_and_stab(body: Body, motion: Motion, awake: jax.Array, bite: jax.Array, near: Near, config: WorldConfig) -> tuple[Touch, jax.Array]:
+    """What everyone does to each other over one decision, and feels of it.
 
-    `mouth` is in [-1, 1]: positive bites the spore at the mouth, negative gives it energy. A bite only wounds: it takes no energy, so what the
+    `bite`, from 0 to 1, is how hard each bites the spore at its mouth. A bite only wounds: it takes no energy, so what the
     victim has stored is still in its carcass if it dies. Bigger spores bite harder and can take more. A resting spore is
-    easy prey: every bite or stab also hurries its death. It can be fed too.
+    easy prey: every bite or stab goes deeper and hurries its death. A limb that is closer than the trunk is bitten instead, if
+    limbs can be bitten off. Also returns the new wounds of each part, (n, N_PARTS).
     """
     n = config.n_spores
     position, other = motion.position, near.index
@@ -151,14 +206,23 @@ def trade_energy(
     touching = jnp.min(reach, axis=1) < config.mouth_reach
     target = jnp.take_along_axis(other, nearest[:, None], axis=1)[:, 0]
 
+    on_limb, part = jnp.zeros(n, dtype=bool), jnp.zeros(n, dtype=jnp.int32)
+    if config.sever > 0:
+        middles = position[:, None] + pose(body, motion, config).middle
+        to_parts = jnp.linalg.norm(apart(lips[:, None, None], middles[other], config), axis=-1) - 0.25 * body.size[other]
+        to_parts = jnp.where((body.size[other] > 0) & near.real[..., None], to_parts, jnp.inf).reshape(n, -1)
+        first, closest = jnp.argmin(to_parts, axis=1), jnp.min(to_parts, axis=1)
+        on_limb = (closest < config.mouth_reach) & (closest < jnp.min(reach, axis=1))
+        part = jnp.where(on_limb, first % N_PARTS, 0)
+        target = jnp.where(on_limb, jnp.take_along_axis(other, (first // N_PARTS)[:, None], axis=1)[:, 0], target)
+        touching |= on_limb
+
     most = config.bite_strength * config.steps_per_decision * body.radius**2
     advantage = body.jaw * (1 - body.armour[target])
-    bite = most * jnp.maximum(mouth, 0) * advantage * (touching & awake)
-    mauling = most * jnp.maximum(mouth, 0) * advantage * (touching & awake & ~awake[target])
-    gift = jnp.minimum(most * jnp.maximum(-mouth, 0) * (touching & awake), energy)
-    wanted = add_at((n,), target, bite)
-    received = add_at((n,), target, gift)
-    change = received - gift  # only a carcass feeds the biter
+    bitten = most * jnp.maximum(bite, 0) * advantage * (touching & awake)
+    mauling = bitten * ~awake[target]
+    wounds = add_at((n,), target, bitten * ~on_limb)
+    limbs_torn = config.bite_tear * add_at((n, N_PARTS), (target, part), bitten * on_limb)
     stabs = _stabs(body, motion, near, config)
     stabbed = add_at((n,), other, stabs)
 
@@ -170,5 +234,5 @@ def trade_energy(
     side = jnp.stack([(pull * ahead).sum(axis=1), (pull * left).sum(axis=1)], axis=1)
     size = jnp.where(touching, body.radius[target] - body.radius, 0.0)
     mauled = add_at((n,), target, mauling) + stabbed * ~awake
-    mouthful = bite - gift
-    return change, Touch(side, size, wanted - received, target.astype(jnp.int32), mouthful, mauling, mauled, stabs.sum(axis=1), touching, stabbed + config.bite_tear * wanted)
+    torn = (stabbed + config.bite_tear * wounds) * jnp.where(awake, 1.0, config.rest_tear)
+    return Touch(side, size, wounds + limbs_torn.sum(axis=1) / max(config.bite_tear, 1e-9), target.astype(jnp.int32), bitten, mauling, mauled, stabs.sum(axis=1), touching, jnp.zeros(n), torn), limbs_torn

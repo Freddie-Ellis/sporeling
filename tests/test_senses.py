@@ -4,7 +4,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from sporeling.body import N_EYES, N_NERVES, N_SENSORS, Motion, pose
+from sporeling.body import N_EYES, N_NERVES, N_PARTS, N_SENSORS, Motion, pose
 from sporeling.config import WorldConfig
 from sporeling.contact import find_near
 from sporeling.plan import grow_bodies, random_recipes
@@ -31,14 +31,10 @@ def view(
     motion = Motion(position, velocity, jnp.zeros(2), jnp.zeros(2), jnp.zeros((2, N_NERVES)), jnp.zeros((2, N_NERVES)), jnp.zeros(2))
     solid = jnp.zeros((CONFIG.ny, CONFIG.nx))
     solid = solid if wall is None else solid.at[:, int(wall)].set(1.0).at[:, int(wall) + 1].set(1.0)
-    doing = (
-        jnp.array([False, bool(other.get("attacking", False))]),
-        jnp.array([0.0, float(other.get("wound", 0.0))]),
-        jnp.array([0.0, float(other.get("load", 0.0))]),
-    )
-    awake = jnp.array([True, not other.get("resting", False)])
+    built = jnp.zeros_like(solid) if "built" not in other else jnp.zeros_like(solid).at[:, int(other["built"])].set(0.9).at[:, int(other["built"]) + 1].set(0.9)
+    beating = jnp.array([0.0, float(other.get("beating", 0.0))])
     near = find_near(position, jnp.ones(2, dtype=bool), CONFIG)
-    seen = look_out(body, motion, awake, jnp.array([0.2, 0.7]), jnp.zeros((2, 2)), doing, near, solid, CONFIG)
+    seen = look_out(body, motion, jnp.array([0.2, 0.75]), jnp.zeros((2, 2)), beating, near, solid, built, CONFIG)
     return dict(zip(SEEN, np.asarray(seen)[0, 0].tolist(), strict=True))
 
 
@@ -52,11 +48,14 @@ def test_an_eye_sees_only_within_its_cone_and_range_even_across_the_edge() -> No
 
 def test_an_eye_sees_what_the_other_is_like_and_is_doing() -> None:
     plain = view((2.0, 16.0))
-    np.testing.assert_allclose(plain["likeness"], 0.0, atol=1e-5)  # opposite colour, same pattern
-    assert plain["bulk"] > 0 and not plain["resting"] and not plain["attacking"]
-    busy = view((2.0, 16.0), attacking=True, wound=0.3, load=0.5, velocity=(-0.04, 0.0))
-    assert busy["attacking"] == 1 and busy["wounded"] > 0.5 and busy["carrying"] == 0.5 and busy["approaching"] > 0.5
-    assert view((2.0, 16.0), resting=True)["resting"] == 1
+    np.testing.assert_allclose([plain["colour"], plain["tint"]], [0.0, -1.0], atol=1e-5)  # three quarters round the colour circle
+    assert plain["size"] == 0.75 and abs(plain["closing"]) + abs(plain["crossing"]) + plain["beating"] == 0
+    busy = view((2.0, 16.0), beating=0.5, velocity=(-0.04, 0.04))
+    assert busy["beating"] == 0.5 and busy["closing"] > 0.5 and busy["crossing"] > 0.5
+
+
+def test_thick_built_matter_is_seen_and_hides_what_is_behind_it() -> None:
+    assert view((4.0, 16.0), built=0)["spore"] == 0 < view((4.0, 16.0), built=0)["built"]
 
 
 def test_rock_hides_what_is_behind_it() -> None:
@@ -77,21 +76,21 @@ def test_tables_say_what_each_part_of_the_body_is_and_feels() -> None:
     none = jnp.zeros((n, N_NERVES))
     motion = Motion(jnp.full((n, 2), 16.0), jnp.zeros((n, 2)), jnp.linspace(0, 6, n), jnp.zeros(n), none + 0.7, none, jnp.zeros(n))
     felt = jnp.tile(jnp.arange(1.0, len(SENSES) + 1), (n, 1))
-    pieces, eyes, noses, whole = tables(felt, body, motion, CONFIG)
+    pieces, eyes, noses, whole = tables(felt, body, motion, jnp.zeros((n, N_PARTS)), CONFIG)
     missing = np.asarray(body.size == 0)
     assert missing.any() and not missing.all()
     assert not np.asarray(pieces)[missing].any() and (np.asarray(pieces)[~missing][:, 0] == 1).all()
     assert not np.asarray(eyes)[:, 0].any() and not np.asarray(noses)[:, 0].any()
     assert float(jnp.abs(pieces).max()) <= 1.001
-    np.testing.assert_allclose(np.asarray(pieces)[~missing][:, [9, 10, 11, 14]].sum(axis=1), 1.0, atol=1e-5)
+    np.testing.assert_allclose(np.asarray(pieces)[~missing][:, [9, 10, 11, 14, 16, 17]].sum(axis=1), 1.0, atol=1e-5)
     # the second nose sits on the tip of the first part, seen from the heading
     carries = ~missing[:, 0]
-    np.testing.assert_allclose(np.asarray(noses)[carries, 1, 4:], np.asarray(pieces)[carries, 0, 1:3], atol=1e-5)
+    np.testing.assert_allclose(np.asarray(noses)[carries, 1, 5:], np.asarray(pieces)[carries, 0, 1:3], atol=1e-5)
     tip = np.asarray(pose(body, motion, CONFIG).tip)[:, 0]
     np.testing.assert_allclose(np.asarray(pieces)[carries, 0, 1], (tip[:, 0] * np.cos(motion.heading) + tip[:, 1] * np.sin(motion.heading))[carries] / np.linalg.norm(tip, axis=1)[carries], atol=1e-4)
     # every sense lands in its own place
     name = lambda value: SENSES[int(value) - 1]  # noqa: E731
-    assert [name(v) for v in noses[0, 1, :4]] == ["Pressure 2", "Food smell 2", "Carcass smell 2", "Scent 2"]
+    assert [name(v) for v in noses[0, 1, :5]] == ["Pressure 2", "Food smell 2", "Dark food smell 2", "Carcass smell 2", "Scent 2"]
     seen = np.asarray(eyes)[np.asarray(body.eye_range[:, 1] > 0)]
     assert not len(seen) or [name(v) for v in seen[0, 1, : len(SEEN)]] == [f"Eye 2 {what}" for what in SEEN]
     kept = [sense for sense in SENSES if sense[-1] not in "123456" and not sense.startswith("Eye")]

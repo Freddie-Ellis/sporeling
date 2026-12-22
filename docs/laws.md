@@ -35,7 +35,7 @@ neither can sight (tested): a spore can hide behind a rock.
 ## 3. Every push has an equal and opposite push
 
 A spore moves only through forces from the water, from rock, and from others. Whatever the water gives a spore, the spore
-gives back to the water. Without rock, total momentum is conserved (tested), apart from the stirring, which adds none
+gives back to the water. Without rock or built matter, total momentum is conserved (tested), apart from the stirring, which adds none
 overall. This is why wakes exist.
 
 ## 4. Bodies
@@ -44,69 +44,95 @@ overall. This is why wakes exist.
   aside more than being slid past, so a long body glides forward easily, resists moving sideways and is slow to turn
   (tested). Drag from pushing water aside grows with speed squared (`trunk_drag`), which makes hurrying expensive. Armour adds to all of a trunk's
   drag (`armour_drag`), so an armoured spore is slower and clumsier (tested).
-- **Appendages:** up to six, each with its own place, length and sharpness. A blunt one is a paddle. It sweeps faster the
-  more effort the brain gives it (`beat_rate`), open while pushing the way the brain asks and folded on the way back
-  (`folded`). A sharp one is a spike: nearly useless for swimming, and a weapon (law 9).
+- **Limbs** are made of pieces, joined end to end or branching. A piece is a mix of tissues, and the mix decides what it does:
+
+| Tissue | What it is for |
+|---|---|
+| Muscle | Makes the piece beat, with effort from the brain (`beat_rate`), and holds stamina |
+| Hard | Stiffens it. A hard, narrow piece has a tip that wounds (law 9). It costs more to build |
+| Fat | Stores energy |
+| Soak | Takes in food from the water that passes (law 6) |
+| Glue | Holds what the tip touches (law 9) |
+| Hollow | A jet, switched off for now (`jets`) |
+
+  The shares add up to 1, so more of one is less of another. A soft piece folds on its way back (`folded`), which is what makes a stroke push.
 - **Nerves:** the brain asks for an effort from every piece, and pieces on one nerve do the average of what they want (tested).
+- **Long limbs beat slower.** Each joint adds its own swing to every piece beyond it, so the end of a long, jointed limb would race round and
+  the work of a stroke would soar. Past an average arm of `beat_arm`, the beat slows in proportion to the arm (`body.arm_of`).
 - **Thrust:** nothing sets a swimming speed. It follows from the forces on this body in this water.
 
-Unrelated spores have random bodies with appendages in mirrored pairs. Mutation is free to break the symmetry.
+Unrelated spores have random bodies with limbs in mirrored pairs. Mutation is free to break the symmetry.
 
 ## 5. Growing
 
-A spore is born at about half its parent's matter and grows only as it eats: a small share of the plants it eats becomes body
-(`growth_share`), and more of a carcass (`meat_growth`), and that costs energy (`growth_energy`). Its genes set the shape it grows towards. Longer appendages,
-spikes, a bigger jaw and armour all take more to build. Growing is not a choice; a spore that eats little stays small.
+A spore is born with whatever share of its parent's matter the parent gave it (law 12) and grows only as it eats: a small share of the food it eats
+becomes body (`growth_share`), and more of a carcass or of built matter (`meat_growth`), and that costs energy (`growth_energy`). Its genes set the
+shape it grows towards. Longer limbs, hard stuff, fat, a bigger jaw and armour all take more to build. Growing is not a choice; a spore that eats
+little stays small.
 
-## 6. Matter goes round; food comes from light
+## 6. Matter goes round in two steps
 
-The world holds a fixed amount of matter (`matter`): in food, in nutrients dissolved in the water, in the bodies and loads
-of spores, and in carcasses. The total never changes (tested).
+The world holds a fixed amount of matter (`matter`): in two foods, in nutrients and waste dissolved in the water, in the bodies of spores, in what they
+build and in carcasses. The total never changes (tested).
 
-- **Light:** nutrients turn into food (`food_growth`) only in sunlit spots, plus any `daylight` (none by default). The spots
-  drift slowly and never leave their region (`suns`, `sun_size`, `sun_speed`, `sun_turn`), and now and then one goes out
-  and another lights up somewhere else (`spot_stay`), so a patch cannot simply be waited at (tested). Their size depends on
-  the depth (law 1).
-- **Patches run out:** a spore eats a large share of what is under it (`bite`), so a patch is stripped quickly and regrows
-  slowly. Finding the next one, and getting there first, is what takes the effort.
-- **Eating:** a spore eats a share of what is under its body each step (`bite`), so it leaves a grazed trail, and a bigger
-  body clears a wider path. If several want more than there is, all get the same share.
-- **Returning:** all the matter a spore does not build with goes straight back to the water as nutrients. Uneaten food
-  dissolves too (`food_decay`).
-- **Carcasses:** a dead spore's body lies where it fell, can be eaten at the mouth, a little at a time (`carcass_bite`), gives more energy than plants (`energy_per_carcass`), smells far
-  stronger than as much plant food (`carcass_smell`) and rots
-  (`carcass_decay`). It also holds most of the energy its owner had left (`fat_kept`), so a well-fed victim is a richer meal
-  than a starved one (tested). Building body costs more energy than eating it gives back, or a population could live on its own dead (tested).
-- **Diet:** every spore is born with a gut somewhere between plants and meat. The better it suits meat, the less energy the spore
-  gets from plants, and the closer to plants, the slower it eats carcasses (`diet_trade`; tested). A nearly full spore leaves the rest of a carcass for
-  later (tested).
-- **Carrying and hiding:** a spore can load up food and carcass instead of eating them, up to `load_size`, and put them down
-  behind it later. Plant food put down stays exactly where it is, dissolves only slowly (`store_decay`) and smells faint
-  (`store_smell`), so it can be hidden, in a crevice or a lee, and found again; anyone who finds it can eat it (tested). It pays to carry (`carry_cost`), a full load adds drag (`load_drag`), and it drops everything when it dies.
+- **Light food** grows from nutrients (`food_growth`) only in sunlit spots, plus any `daylight` (none by default). The spots drift slowly and
+  never leave their region (`suns`, `sun_size`, `sun_speed`, `sun_turn`), and now and then one goes out and another lights up somewhere else
+  (`spot_stay`), so a patch cannot simply be waited at (tested). Their size depends on the depth (law 1).
+- **Dark food** grows from waste (`dark_growth`), only in water that is both dark and deeper than `dark_depth` (tested).
+- **Waste** is what is left of light food after a meal: `useful_waste` of what the eater does not build with (tested). What is left of everything else goes
+  back as nutrients. Waste slowly turns to nutrients by itself (`waste_decay`), so light food does not depend on anyone eating the dark kind.
+- **Seasons:** all light swells and fades over a `year`, and midwinter has `season` less of it (tested). Every world begins in midsummer.
+- **Food comes with the water.** Skin takes in both foods from the water that passes it: a trickle in still water (`trickle`), more the faster it flows,
+  levelling off (`flow_half`; tested). So swimming, waving a limb and holding on in a current all feed a spore. Where several want more
+  than there is, all get the same share.
+- **What eats:** the trunk, less where armour covers it, and limbs with soak tissue, which takes in more than bare skin (`soak_gain`; tested).
+- **Uneaten food dissolves** (`food_decay`), faster where it cannot grow (`food_drift_decay`; tested), so little of what drifts off a patch lasts.
+- **Carcasses:** a dead spore's body lies where it fell, can be eaten at the mouth, a little at a time (`carcass_bite`), gives more energy than food
+  (`energy_per_carcass`), smells far stronger than as much food (`carcass_smell`) and rots (`carcass_decay`). It also holds most of the energy
+  its owner had left (`fat_kept`), so a well-fed victim is a richer meal than a starved one (tested). Building body costs more energy than
+  eating it gives back, or a population could live on its own dead (tested).
+- **Diet:** the gut of a spore has three shares that add up to 1: for light food, dark food and flesh. The smaller a share, the less it gets from that
+  food (`diet_trade`; tested). A nearly full spore leaves the rest of a carcass for later (tested).
+
+### Building
+
+A spore can lay down matter of its own body as hard stuff behind it (`build_rate`), as long as it keeps `build_least` of its full body (tested). The energy it took to
+grow that matter is gone. Built matter stays where it is put. The more of it in a cell (`built_half`), the more it slows the water (`built_drag`), pushes
+trunks out and, once thick, hides what is behind it. It crumbles slowly into nutrients (`built_decay`), and any mouth can eat it (`energy_per_built`),
+for less energy than it took to make.
 
 ## 7. Energy
 
 | Gains | Costs |
 |---|---|
-| Food (`energy_per_food`, less for a gut that suits meat) and carcass (`energy_per_carcass`) | Staying alive, by size (`upkeep`), and every part carried: appendages, jaw, armour, muscle, noses, eyes, brain |
-| Gifts | The work the paddles do on the water (`work_cost`), which costs far more per unit when sprinting (`sprint_cost`) |
-| | Growing, healing, changing looks, carrying, and using scent, mouth or grab |
+| Light food (`energy_per_food`), dark food (`energy_per_dark`), carcass (`energy_per_carcass`) and built matter (`energy_per_built`), each less for a gut that does not suit it | Staying alive, by size (`upkeep`), and every part carried: limbs by their tissues, jaw, armour, muscle, noses, eyes, brain, tolerance |
+| | The work the limbs do on the water (`work_cost`), which costs far more per unit when sprinting (`sprint_cost`). It comes out of stamina first |
+| | Growing, healing, changing looks, giving off smells, and biting |
 
 A full spore wastes what it eats beyond a full reserve. A reserve grows with the body, and splitting halves both.
 
-**Pace** matters: for a typical body in still water, a cell travelled costs least at about 40% effort and about three times as
-much flat out, upkeep included.
+**Pace** matters: for a plain rower in still water, a cell travelled costs least at 40% to 60% effort and about twice as
+much flat out, upkeep included (`runs/drifting/pace.py`).
+
+**Slowing down:** a spore can slow its whole life, down to `slowest`: its upkeep, strokes, bites, eating, healing and refill of stamina all slow by the
+same share (tested). Ageing does not. So it can wait out a bad time, at the price of doing little in it.
 
 **Muscle** grows towards the effort a spore usually makes and fades when unused (`muscle_train`, `muscle_fade`). It makes
-paddles beat faster (`muscle_gain`), raises the pace a spore can keep up, and costs upkeep. **Tiredness** builds up when a
-spore works harder than it can keep up (`cruise`, `tiring`), and faster the more armour it wears (`armour_tiring`). It slows
-every limb (`tired_loss`), so an exhausted spore has less than a tenth of its thrust, and wears off as the spore eases off
-(`recovery`).
+paddles beat faster (`muscle_gain`), refills stamina faster, and costs upkeep.
+
+**Stamina** is a small, fast store beside the slow one, energy. Strokes use it first, and only what it cannot cover comes from energy.
+- **Size:** a little for the trunk (`stamina`) and more for limbs with a lot of muscle (`muscle_stamina`), just as fat in limbs holds more energy. So
+  bodies can evolve towards sprinting or towards lasting.
+- **Refill:** a steady share of the store per step (`refill`), whether the spore swims, glides or is still, and slower under armour
+  (`armour_tiring`; tested). It is taken from energy, so stamina is never free (tested). A gentle stroke uses no more than the refill; a sprint does.
+- **Empty:** the beat slows, by up to `tired_loss` (tested), but the spore need not stop. It loses little strength until the store runs low.
+- Splitting halves it, and what is left when a spore dies goes to the carcass.
 
 ## 8. Resting, starving, bleeding and growing old
 
-A spore that runs out of energy goes dormant, wounded or not. It drifts, stops thinking and learning, spends little
-(`rest_upkeep`) and absorbs the food that passes. At `wake_energy` it wakes with everything it had learnt. After
+A spore without energy lives on its stamina, and can still act (tested). When both are gone it collapses into rest, wounded or not. It drifts, stops
+thinking and learning, and still absorbs the food that passes. Rest is the slowest pace
+of life (`slowest`), forced on it: its upkeep is low, and so is what it takes in. At `wake_energy` it wakes with everything it had learnt. After
 `rest_limit` steps it dies. Every spore also dies of old age, at 0.7 to 1.3 times `lifespan`.
 
 **Wounds** add up. They heal slowly (`healing`), and healing is paid for in energy, so a wounded spore drains for a long
@@ -120,49 +146,63 @@ If everything dies, the world stays empty (`min_spores` can change that).
 
 - **Bumping:** overlapping trunks push apart (`stiffness`).
 - **Biting:** wounds the spore at the mouth (`bite_strength`, `bite_tear`) and takes no energy, so what the victim has stored is
-  still in its carcass (tested). A bigger trunk and jaw bite harder, but a bigger victim can take more. A bite also holds on, more
-  firmly with a stronger jaw (`bite_hold`).
-- **Stabbing:** a spike wounds whatever trunk its tip is in, whoever moved into whom (`stab_strength`). A full-length spike
+  still in its carcass (tested). A bigger trunk and jaw bite harder, but a bigger victim can take more. Biting does not hold on.
+- **Glue:** while a spore wants to stick, each tip with glue holds what it touches: rock, built matter or another spore. The hold is a pull that grows with
+  the gap (`stick_strength`), the same on both (tested), so a hunter can be held by its prey. A spore has one full grip to share
+  between all its tips, and lets go when it stops wanting to. Holding rock slows it to a stop, so the current brings its food.
+- **Limbs** push on trunks and on other limbs (`limb_push`), equally both ways, except that sharp ones slide in (tested). A bite or stab into a limb wounds that limb. Once the
+  wound is too deep for its size (`sever`; harder pieces take more), the piece comes off with everything that grows on it, and becomes carcass (tested). It
+  grows back slowly (`regrow`), from matter that has to be eaten again.
+
+- **Stabbing:** a sharp tip wounds whatever trunk or limb it is in, whoever moved into whom (`stab_strength`). A long, hard, narrow piece
   does far more harm than an ordinary bite, and a charge does up to eight times as much as standing still
   (`charge_speed`). A bigger
-  body drives its spikes in harder, and spikes cost more upkeep than paddles (`spike_upkeep`).
-- **Attacking pays only through a carcass**, or an enemy kept away. Eating the dead is the only way to live off others.
+  body drives its sharp tips in harder, and they cost more upkeep than soft limbs (`spike_upkeep`).
+- **Attacking pays only through a carcass**, or an enemy kept away. Eating the dead is the only way to live off others, besides eating what they built.
 - **Armour** stops a share of every bite and stab.
-- **Grabbing:** a spore can hold on to the one at its mouth, and they are pulled along together (`grab_strength`). The hold is at the mouth. Against
-  a rock, the same grab holds it still in the current.
-- **Giving:** the mouth can also give energy away. Nothing rewards it.
-- **Easy prey:** a resting spore cannot fight back, and every bite and stab also hurries its death (`mauling`).
+- **Easy prey:** a resting spore cannot fight back. It smells like a carcass (`rest_smell`; tested), so it can be found from afar, bites and stabs go deeper in
+  it (`rest_tear`; tested), and each also hurries its death (`mauling`).
 
 ## 10. Senses
 
 | Sense | What it tells | What evolves |
 |---|---|---|
-| Smell | Plant food, carcasses and scent, each separately: differences between six noses, and overall strength | Place and strength of each nose |
-| Sight | For each of up to four eyes, the closest spore in view and not behind rock: how close, how alike, its colour, whether it is bigger, resting, approaching, attacking, wounded or carrying. Also how close rock is | Direction, width and range of each eye |
-| Touch | Contact, water pressure at the noses, whether anyone is at the mouth, the position of each limb | |
+| Smell | Light food, dark food, flesh and scent, each separately: differences between six noses, and overall strength | Place and strength of each nose |
+| Sight | For each of up to four eyes, the closest spore in view that nothing hides: how close, its colour, pattern and size, how fast it comes closer and crosses the view, and how hard its limbs beat. Also how close rock and built matter are | Direction, width and range of each eye |
+| Taste | Light food, dark food and flesh where it is, and how bright it is there | |
+| Touch | Contact, water pressure at the noses, whether anyone is at the mouth, being held by glue, the position of each limb and whether its tip touches something | |
 | Pain | How badly it is wounded, and being bitten now | |
-| Body | Hunger, tiredness, strength, growth, load, turning | |
+| Body | Hunger, tiredness (the share of its stamina that is spent), strength, growth, turning, and its own colour | |
 
-Noses and eyes cost energy (`nose_upkeep`, `eye_upkeep`), so a spore keeps only the senses that pay.
+Noses and eyes cost energy (`nose_upkeep`, `eye_upkeep`), so a spore keeps only the senses that pay. Eyes
+give no judgements: whether another is kin, resting or dangerous is for the brain to work out from what it sees.
 
-## 11. Scent and looks
+## 11. Chemicals and looks
 
-A spore can release a scent that drifts and fades. Relatives are born with similar colours, and a brain can shift its
+A spore can give off four smells, each at a cost (`scent_cost`). Three are the smells of light food, dark food and flesh (`fake_smell`), the same as the real ones,
+so anyone who follows them can be misled. The fourth, scent, comes only from spores. It drifts and fades, and where it is thick (`harm_at`) it wounds
+everyone in it (`harm`), its maker too, less the more tolerance they were born with (tested). Tolerance costs energy (`tolerance_upkeep`).
+ 
+Relatives are born with similar colours, and a brain can shift its
 spore's colour and choose one of four patterns. It has to insist (`look_firmness`), the change is slow (`look_change`) and
-it costs energy (`look_cost`). Neither scent nor looks mean anything by themselves. Groups, alliances, warnings and
+it costs energy (`look_cost`). Neither smells nor looks mean anything by themselves. Groups, alliances, warnings and
 disguises can only come from what spores do about them.
 
 ## 12. Children and inheritance
 
-A spore with at least `birth_energy` that has built `birth_growth` of its body can choose to split in two. Half its energy
-and half its matter go to the child, which loses a little of the energy (`birth_kept`). The child inherits, with random
-mutations (`mutation`):
+A spore with at least `birth_energy` that has built `birth_growth` of its body can choose to split in two. The more strongly it wants to, the bigger the
+share of its energy and matter that goes to the child, from `child_least` to `child_most` (tested), so many cheap children and a few well-fed ones are both possible. The child
+loses a little of the energy (`birth_kept`) and starts out moving with its parent.
+
+**Two parents:** if the spore is stuck to another by glue, its own or the other's, the genes are first mixed in blocks (`mix`; tested): the trunk, each limb, each
+sense network, the rest of the brain, and each single trait come from either one at random. The other gives nothing else. The child then inherits,
+with random mutations (`mutation`):
 
 - its diet, which nearly always stays close to its parent's but now and then is drawn afresh (`diet_change`; tested)
-- its body: size, shape, appendages, jaw, armour, noses, eyes and birth colour
+- its body: size, shape, limbs and their tissues, jaw, armour, noses, eyes, birth colour and tolerance
 - the architecture of its brain. Every eye, nose and piece of its body goes through a small network shared by all of its kind, so
   a new one works from birth. These feed a core of up to four clusters of up to six neurons, each with its own memory, from none to
-  about 150 decisions, and the core feeds separate clusters for swimming, for mouth, grab and carry, for signals, and for dividing.
+  about 150 decisions, and the core feeds separate clusters for swimming, for biting, sticking and building, for smells and looks, and for dividing and slowing down.
   Reflexes run straight from senses to actions. Which core neurons and connections exist is inherited; now and then a whole
   cluster is copied, at half strength so little changes at first, or lost (`cluster_change`, `neuron_change`, `connection_change`)
 - how readily each neuron learns
@@ -178,18 +218,28 @@ its own: spores that gather energy and split leave more descendants.
 
 ## 14. The next world
 
-In an evolution run, each world lasts until its time is up or everything has died. The 32 longest-lived spores, dead or
-alive, of each region found the same region of the next one: an exact copy of each, then mutated copies. A spore belongs to
-the region it was last in, so one that crosses over and lives long can settle its line there. "Longest-lived" is the share of its own allotted
-time that a spore lived in this world, so one that began it at some age gets no credit for that; among those that lived all of it, the number of children decides.
+In an evolution run, each world lasts until its time is up or everything has died. Then a mix of spores founds the next one (`founding.py`; tested):
+
+| Share of the founders | Who |
+|---|---|
+| `found_alive` (40%) | Mutated offspring of spores alive at the end, picked at random, so a family that lives fast and dies young counts as much as its numbers |
+| `found_longest` (20%) | Mutated offspring of the longest-lived, dead or alive |
+| `found_different` (20%) | Exact copies of the spores least like everyone already picked, by body, tissues, diet and senses |
+| the rest (20%) | New random spores |
+
+A family is everyone descended from one founder of that world, and supplies at most `family_most` (25%) of the next founders. Places this leaves
+empty go to new random spores. If everything died, the longest-lived take the share of the living too.
+
+"Longest-lived" is the share of its own allotted time that a spore lived in this world, so one that began it at some age gets no credit for that;
+among those that lived all of it, the number of children decides. Each founder starts in the region its ancestor was last in.
 
 ## Approximations
 
 - Spores are smaller than the grid can resolve, so they act on the water at points spread over neighbouring cells, not as
-  solid shapes. Appendages of the same spore, or overlapping spores, share cells and blur together.
-- Appendages pass through each other, through trunks and through rock. Only trunks push each other apart, and only spike
-  tips wound.
-- A growing spore gains the mass of its new matter without its momentum changing to match, a load adds drag but no
-  mass, and the energy the dead had left is always eaten on the spot, even by a spore that carries the meat away.
+  solid shapes. Limbs of the same spore, or overlapping spores, share cells and blur together.
+- Limbs pass through rock and through built matter; only trunks are pushed out.
+- Built matter slows the water like a thick mesh. It never becomes rock to the water, however much there is.
+- A growing spore gains the mass of its new matter without its momentum changing to match, and the energy the dead had left is always
+  eaten on the spot.
 - Food and smells spread slightly more than set, because the scheme that carries them adds diffusion of its own.
 - Each spore notices at most its 12 closest neighbours, and at most 12 per search bin.

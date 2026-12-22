@@ -13,13 +13,65 @@ living and a balance of hunters and prey, rather than one strategy taking over.
 founders the spores born descend from. It does not yet measure behaviour (plants against meat eaten, bites, speed).
 Armoured brawling taking over is the thing to watch for.
 
+## Log every change to the world (Freddie, 2026-12-22)
+
+- **Every thread that changes the world adds an entry to [devlog.md](devlog.md) when it finishes**, including when the change failed or was
+  dropped: what we saw, why it was a problem, what changed, and what happened next. The format is at the end of that file.
+- It is the source for a later write-up of how the project developed. Mark what was measured, seen by eye or only remembered.
+  Full figures still go in `site-notes.md`, and the rules in `laws.md`.
+
+## Ten ingredients and a mix of founders (2026-12-22, 17:00)
+
+- **In `src`, all switched on:** food with the flow, child share, glue, two foods with waste, chemicals, seasons, slowing down, mixed genes, building and solid limbs.
+  Design: [ingredients.md](ingredients.md). Rules: `laws.md`. What was tried and the figures: `devlog.md`. `tests/plain.py` lists the settings that switch each one off.
+- **New worlds** are founded by a mix (`founding.py`), saved as `founders.npz` with counts in `founders.json`. It replaces `longest_lived.npz`; `arena-plan.md` still names the old
+  file. Settings: `found_alive`, `found_longest`, `found_different`, `family_most`.
+- **A live world was started from new random spores** at about 17:00. Survivors from before today's rules do not fit and are not looked for.
+- **`matter` is now 0.18** (was 0.12). In small worlds of random spores some still die out.
+- **The quick test does not work without `start=random`:** it saves four evolved worlds first, and refuses if one died out. `TODO:` let it refill a dead world from the
+  others, or start from a full-size round.
+- **Tests, stopped early at Freddie's wish:** test_body, test_brain, test_contact, test_senses, test_display, test_diversity, test_lbm and test_history passed, and so did about
+  half of test_world (14 tests), all but one of test_life, all 12 in test_ingredients and 5 of the 6 in test_viewer_data. Nearly all ran before `matter` changed.
+  - **Not rerun on the finished rules:** the other half of test_world, and 8 of the 12 in test_ingredients. They passed before the last settings and the founder mix went in.
+  - **Corrected, not rerun:** `test_a_scratched_spore_that_runs_out_of_energy_rests` and `test_the_page_sets_the_pace_and_follows_into_the_next_world`. In the second, two workings-out of
+    one mind differed by rounding, so it now allows 1e-4.
+- **Never seen happen in a world, only in a test:** a limb coming off. How often spores use glue, build or mix genes has not been counted.
+
+## Moving pays, resting does not (2026-12-22, 15:20)
+
+- **In `src`**, with laws, page wording and tests updated. Why, and all the figures: `docs/devlog.md`. Scripts: `runs/drifting/`.
+  - Strokes cost 40% of what they did, and long, jointed limbs beat slower (`beat_arm`), so a gentle stroke with them is affordable.
+  - Stamina replaced tiredness: `tired` is now the share of the fast store that is spent. Muscle in limbs makes the store bigger, fat holds energy.
+  - Rest has no discount on upkeep, lasts half as long before death (`rest_limit` 4,000), smells like a carcass (`rest_smell`), and is bitten deeper (`rest_tear`).
+  - Food in the dark dissolves faster (`food_drift_decay`). A meal gives half as much again (`energy_per_food` 0.12). Half-way guts are better at both foods (`diet_trade` 0.5).
+- **No world is running.** The newest saved survivors (22 December, 13:30 run) are the drifters that lost their limbs, and `scripts/live-gpu.sh` founds the next
+  world with them until a new round has finished. For a fresh start, run the same script's Python with `live.USE_SURVIVORS = False` set before `live.run_live()`.
+- **Tests:** test_contact, and the tests in test_life and test_world that these rules touch, have passed, not all in one run. The rest, exact replay,
+  and the page with a live world were not checked. `test_tired_spores_beat_slower` no longer divides 0 by 0.
+- **Not shown:** that spores evolve to swim or hunt under these rules. The dead gave 2.3% of the energy in the quick test. Watch the live world.
+- **`energy_per_food` will need setting again** when food arrives with the flow (`docs/ingredients.md`).
+- The quick test's saved worlds were evolved under the old rules, so many of their spores starve in it. Delete `runs/quick/starts` to evolve new ones.
+
 ## No backup folders (Freddie, 2026-12-22)
 
 - **Replace old code; do not keep copies of it** in `runs/` or anywhere else. Git is the only history, and Freddie makes the commits.
   If a big change should be easy to undo, ask Freddie to commit first.
 - Replaying old runs is not needed while the world is still being developed. Rounds no longer save a copy of the code, so a run
   can only be replayed until the laws change.
-- Older entries below name backup and experiment folders in `runs/`. Those are due to be deleted after the first commit.
+- The code copies in `runs/` were deleted on 2026-12-22, so older entries below (and `site-notes.md`) name folders that are gone.
+  All saved rounds were deleted the same day, `runs/history` included: none of their spores fitted today's rules. So the figures in
+  `site-notes.md` from those rounds can no longer be checked against their data, and the next live world starts from random spores.
+  Experiment scripts, logs and the quick test's starting worlds (`runs/quick/starts`) are still there. Scripts that ran on the old
+  copies may not run again.
+
+## Typed classes instead of dicts (2026-12-22)
+
+- **In `src`:** every part of the brain is now listed once, in `brain.Parts`, with its size in `SHAPES`. Bodies, genes and spores were
+  already typed classes; the scratch table that grows a body (`plan.Piece`) is one now too.
+- **To add a part of the brain:** a field in `Parts`, its size in `SHAPES`, its random numbers in `DRAWS`, and its use in `think`.
+- `NamedTuple` for anything JAX works on; pydantic for settings and records (`config.py`, `run.json`).
+- **Checked:** the same numbers as before, bit for bit, on the CPU: random genes, 25 generations of mutation, the bodies grown, and 40
+  decisions of one small world. Saved survivors still load.
 
 ## Hunting rules (2026-12-22, 12:50)
 

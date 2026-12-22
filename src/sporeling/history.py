@@ -25,6 +25,7 @@ from sporeling.brain import connections
 from sporeling.config import WorldConfig
 from sporeling.contact import find_near
 from sporeling.display import ALIKE, hue_gap, shown_hue
+from sporeling.founding import next_founders
 from sporeling.grid import deposit
 from sporeling.life import Founders, growth, present_body, region_of, remember, reserve, toughness
 from sporeling.world import World, create, step_world
@@ -41,10 +42,10 @@ STATS: tuple[str, ...] = (
     "killed",
     "starved",
     "aged",
-    "eaten",  # plant food per spore per 1000 steps
+    "eaten",  # light food per spore per 1000 steps
     "scavenged",  # carcass, the same
-    "bitten",  # energy per spore per 1000 steps, as is the next
-    "given",
+    "bitten",  # wounds, the same
+    "dark_eaten",  # dark food, in matter
     "stabbed",
     "fat",  # energy the dead had left that was eaten, the same
     "crowding",
@@ -74,19 +75,25 @@ STATS: tuple[str, ...] = (
     "muscle",
     "tired",
     "wound",
-    "load",  # matter carried
+    "soak_length",  # all parts, each counted by its share of soaking tissue
+    "glue_length",
+    "tolerance",
+    "built",  # matter laid down, per cell
+    "waste",
     "learn_rate",
     "explore",
-    "gut",  # 0 digests only plants, 1 only the dead
-    "hunters",  # share with a gut above one half
-    "food",  # per cell, as is the next
+    "gut",  # share of the gut that suits flesh
+    "dark_gut",  # and dark food
+    "hunters",  # share of spores with more than half their gut for flesh
+    "food",  # per cell, as are the next two
+    "dark_food",
     "carcass",
 )
 LOOK_EVERY: int = 5  # decisions between looks at who is near whom, which take longer than other statistics
 BIRTH_COLUMNS: tuple[str, ...] = (
     "step", "id", "parent", "generation", "neurons", "connections", "trunk_radius", "fin_length", "spike_length", "jaw",
     "armour", "learn_rate", "hue", "region", "trunk_length", "eyes", "nose",
-    "parts", "muscle_length", "fat_length", "joints", "gut",
+    "parts", "muscle_length", "fat_length", "joints", "gut", "dark_gut", "soak_length", "glue_length",
 )  # fmt: skip
 
 
@@ -203,7 +210,7 @@ def company(world: World, config: WorldConfig) -> jax.Array:
 def _stats(
     world: World, traded: jax.Array, met: jax.Array, steps: int, config: WorldConfig
 ) -> jax.Array:
-    """One row of `STATS`. `traded` is food eaten, carcass eaten, energy bitten, energy given, wounds
+    """One row of `STATS`. `traded` is light food eaten, carcass eaten, wounds bitten, dark food eaten, wounds
     stabbed and energy of the dead eaten over the last `steps`,
     and `met` the totals of `company`.
     """
@@ -240,12 +247,18 @@ def _stats(
         _mean(spores.muscle, alive),
         _mean(spores.tired, alive),
         _mean(spores.wound / toughness(now, config), alive),
-        _mean(spores.load.sum(axis=1), alive),
+        _mean((body.size * body.soak).sum(axis=1), alive),
+        _mean((body.size * body.glue).sum(axis=1), alive),
+        _mean(spores.genes.tolerance, alive),
+        world.built.mean(),
+        world.waste.mean(),
         _mean(spores.genes.learn_rate, alive),
         _mean(spores.genes.explore, alive),
-        _mean(spores.genes.gut, alive),
-        _mean(spores.genes.gut > 0.5, alive),
-        (world.food + world.store).mean(),
+        _mean(spores.genes.gut[:, 2], alive),
+        _mean(spores.genes.gut[:, 1], alive),
+        _mean(spores.genes.gut[:, 2] > 0.5, alive),
+        world.food.mean(),
+        world.dark_food.mean(),
         world.carcass.mean(),
     ]
     return jnp.stack([jnp.asarray(value, jnp.float32) for value in row])
@@ -276,7 +289,10 @@ def _births(world: World, before: jax.Array, config: WorldConfig) -> tuple[jax.A
         (body.size * body.muscle).sum(axis=1),
         (body.size * body.fat).sum(axis=1),
         joints(body),
-        spores.genes.gut,
+        spores.genes.gut[:, 2],
+        spores.genes.gut[:, 1],
+        (body.size * body.soak).sum(axis=1),
+        (body.size * body.glue).sum(axis=1),
     ]
     return jnp.stack([jnp.asarray(value, jnp.float32) for value in row], axis=1), (spores.id >= before) & (spores.age < world.time)
 
@@ -294,7 +310,8 @@ def run_history(
     """Run a new world as fast as it goes, until the time is up or everything has died.
 
     Writes snapshots, `stats.csv`, births in `births.csv` (all but the few that died, and were
-    replaced, before the next statistics), and the longest-lived spores in `longest_lived.npz`.
+    replaced, before the next statistics), and who will found the next world in `founders.npz`,
+    with how many came from where in `founders.json`.
     `look_in` is shown the new world and then the world after every decision. It must not change it.
     """
     if decisions * config.steps_per_decision > 2**24:
@@ -343,7 +360,9 @@ def run_history(
             save_snapshot(world, folder / "snapshots" / f"{int(world.time):012d}.npz")
             if not world.spores.alive.any():
                 break
-    save_founders(longest_lived(world, config), folder / "longest_lived.npz")
+    founders, counts = next_founders(world, config, seed)
+    save_founders(founders, folder / "founders.npz")
+    (folder / "founders.json").write_text(json.dumps(counts, indent=2), encoding="utf-8")
     return world
 
 
@@ -375,7 +394,7 @@ def moments_to_watch(folder: Path) -> dict[str, int]:
     picks = {
         "Most scavenging": max(rows, key=lambda row: row["scavenged"]),
         "Most biting": max(rows, key=lambda row: row["bitten"]),
-        "Most giving": max(rows, key=lambda row: row["given"]),
+        "Most built": max(rows, key=lambda row: row["built"]),
         "Fewest alive": min(rows, key=lambda row: row["alive"]),
         "Most alive": max(rows, key=lambda row: row["alive"]),
         "Most gathered together": max(rows, key=lambda row: row["crowding"]),

@@ -15,19 +15,19 @@ import jax.numpy as jnp
 import numpy as np
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from sporeling.body import N_EYES, N_NERVES, N_PARTS, N_SENSORS, direction, pose, sharpness, to_nerves
+from sporeling.body import MAX_RADIUS, N_EYES, N_NERVES, N_PARTS, N_SENSORS, direction, pose, sharpness, to_nerves
 from sporeling.brain import ACTIONS, CORE, N_OUTPUTS, SIZE, think
 from sporeling.config import WorldConfig
 from sporeling.display import shown_hue, shown_pattern
 from sporeling.lbm import moments
 from sporeling.life import allotted, growth, present_body, reserve, toughness
 from sporeling.senses import SENSES, tables
-from sporeling.world import World, sense, sorted_senses, step_world, vorticity
+from sporeling.world import World, sense, solidity, sorted_senses, step_world, touching, vorticity
 
 VIEWER: Path = Path(__file__).with_name("viewer.html")
 DATA_MARK: str = "__RECORDING__"
 FULL_COLOUR_PERCENTILE: float = 99.5  # of |value|: stops a few extreme cells washing out the rest
-FIELDS: tuple[str, ...] = ("food", "carcass", "smell", "swirl", "speed", "scent", "light", "rot", "flow_x", "flow_y", "food_cells")  # the last at full detail
+FIELDS: tuple[str, ...] = ("food", "carcass", "smell", "swirl", "speed", "scent", "light", "rot", "flow_x", "flow_y", "dark_food", "built", "food_cells")  # the last at full detail
 TRACKS: dict[str, tuple[int, ...]] = {  # per place in the world, every frame: extra dimensions of each
     "position": (2,),
     "heading": (),
@@ -36,9 +36,11 @@ TRACKS: dict[str, tuple[int, ...]] = {  # per place in the world, every frame: e
     "fin_size": (N_PARTS,),
     "sharp": (N_PARTS,),  # how well its tip wounds, 0 to 1
     "width": (N_PARTS,),
-    "sinew": (N_PARTS,),  # share of its tissue that is muscle, as are the next three of theirs
+    "sinew": (N_PARTS,),  # share of its tissue that is muscle, as are the next five of theirs
     "hard": (N_PARTS,),
     "fat": (N_PARTS,),
+    "soak": (N_PARTS,),
+    "glue": (N_PARTS,),
     "hollow": (N_PARTS,),
     "nerve": (N_PARTS,),  # which one drives it, from 0
     "tank": (N_NERVES,),  # how full the jets on each nerve are
@@ -52,7 +54,6 @@ TRACKS: dict[str, tuple[int, ...]] = {  # per place in the world, every frame: e
     "muscle": (),
     "tired": (),
     "wound": (),
-    "load": (),
     "hue": (),  # inherited
     "shown": (),  # colour it has chosen
     "pattern": (),  # number in PATTERNS
@@ -63,7 +64,7 @@ TRACKS: dict[str, tuple[int, ...]] = {  # per place in the world, every frame: e
     "generation": (),
     "id": (),
     "mouth_on": (),  # place of the spore at its mouth
-    "mouthful": (),  # strength of its bite on it, or energy given to it if negative, as a share of a full bite
+    "mouthful": (),  # strength of its bite on it, as a share of a full bite
     "stabbing": (),  # energy its spikes destroy, as a share of a full bite
     "killed": (),  # 1 in an empty place whose last spore was killed by others
     "scavenged": (),  # carcass being eaten, as a share of a full bite
@@ -77,7 +78,8 @@ TRACKS: dict[str, tuple[int, ...]] = {  # per place in the world, every frame: e
     "explore": (),  # spread of the random variation in its actions
 }
 RULES: tuple[str, ...] = (  # settings the viewer needs to explain what a spore can and cannot do
-    "steps_per_decision", "current", "bite", "load_size", "birth_energy", "birth_growth", "wake_energy", "rest_limit", "lethal_wound",
+    "steps_per_decision", "current", "bite", "birth_energy", "birth_growth", "wake_energy", "rest_limit", "lethal_wound",
+    "stick_strength", "build_rate", "slowest", "fake_smell",
 )  # fmt: skip
 INFLUENCES: tuple[int, int] = (CORE + N_OUTPUTS, len(SENSES) + CORE + 1)  # see `influences`; the last column is unused
 INFLUENCE_LIMIT: float = 4.0  # strongest one a recording can hold
@@ -180,8 +182,8 @@ def pack_rocks(solid: np.ndarray) -> str:
 
 
 def viewer_rules(config: WorldConfig) -> dict[str, float]:
-    """The settings in `RULES`."""
-    return {name: getattr(config, name) for name in RULES}
+    """The settings in `RULES`, and the largest a trunk can be."""
+    return {name: getattr(config, name) for name in RULES} | {"max_radius": MAX_RADIUS}
 
 
 def _next_thoughts(world: World, config: WorldConfig) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
@@ -207,12 +209,13 @@ def influences(world: World, config: WorldConfig, spore: jax.Array) -> jax.Array
     one = lambda tree: jax.tree.map(lambda leaf: leaf[spore], tree)  # noqa: E731
     alone = lambda tree: jax.tree.map(lambda leaf: leaf[spore][None], tree)  # noqa: E731
     shown, body, motion = alone(present_body(spores, config)), alone(spores.body), alone(spores.motion)
+    near = touching(spores)[spore]
     weights, before, wiring = one(spores.mind.weights), spores.mind.hidden[spore], one(spores.genes.wiring)
     senses = sense(world, config)[spore]
 
     def run(senses: jax.Array, before: jax.Array) -> tuple[jax.Array, jax.Array]:
         """The new core, and the actions and value."""
-        felt = jax.tree.map(lambda leaf: leaf[0], tables(senses[None], shown, motion, config))
+        felt = jax.tree.map(lambda leaf: leaf[0], tables(senses[None], shown, motion, near[None], config))
         hidden, efforts, others, value = think(weights, wiring.log_speed, before, felt)
         return hidden, jnp.concatenate([to_nerves(efforts[None], body)[0], others, value[None]])
 
@@ -242,7 +245,9 @@ def snapshot_frame(world: World, config: WorldConfig, block: int) -> dict[str, j
     ways = jnp.stack([direction(heading), direction(heading + jnp.pi / 2)], axis=1)
     _, _, wishes, _ = _next_thoughts(world, config)
     return {
-        "food": coarse(world.food + world.store),
+        "food": coarse(world.food),
+        "dark_food": coarse(world.dark_food),
+        "built": coarse(solidity(world.built, config)),
         "carcass": coarse(world.carcass),
         "smell": coarse(world.smell),
         "swirl": coarse(smooth_beside_rock(vorticity(ux, uy), world.solid)),
@@ -252,7 +257,7 @@ def snapshot_frame(world: World, config: WorldConfig, block: int) -> dict[str, j
         "rot": coarse(world.rot),
         "flow_x": coarse(ux * ~world.solid),
         "flow_y": coarse(uy * ~world.solid),
-        "food_cells": world.food + world.store,
+        "food_cells": world.food + world.dark_food,
         "steps": world.time,
         "position": spores.motion.position,
         "heading": spores.motion.heading,
@@ -264,6 +269,8 @@ def snapshot_frame(world: World, config: WorldConfig, block: int) -> dict[str, j
         "sinew": body.muscle,
         "hard": body.hard,
         "fat": body.fat,
+        "soak": body.soak,
+        "glue": body.glue,
         "hollow": body.jet,
         "nerve": body.nerve,
         "tank": spores.motion.tank,
@@ -277,7 +284,6 @@ def snapshot_frame(world: World, config: WorldConfig, block: int) -> dict[str, j
         "muscle": spores.muscle,
         "tired": spores.tired,
         "wound": spores.wound / toughness(body, config),
-        "load": spores.load.sum(axis=1),
         "hue": spores.genes.hue,
         "shown": shown_hue(spores.genes.hue, spores.look),
         "pattern": shown_pattern(spores.look),

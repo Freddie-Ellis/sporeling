@@ -73,9 +73,13 @@ class Sums(BaseModel):
     awake: list[float]  # share of the living, averaged over the run, as are the next two
     eating: list[float]  # share of awake spores with food under them that they are taking
     speed: list[float]  # through the water, cells per step
-    from_plants: list[float]  # share of the energy eaten
+    from_light_food: list[float]  # share of the energy eaten, before the gut takes its toll
+    from_dark_food: list[float]
     from_carcasses: list[float]  # flesh and the energy left in it
-    bitten: list[float]  # energy drained by bites, compared with the energy eaten; the biter gets none
+    bitten: list[float]  # wounds bitten, compared with the energy eaten; the biter gets none
+    parts: list[float]  # pieces per living spore at the end, as are the next two
+    muscle: list[float]  # length of limb, counted by share of muscle
+    generation: list[float]
 
 
 def thin_water(mode: str) -> None:
@@ -178,8 +182,10 @@ def run(worlds: World, config: WorldConfig, decisions: int, water: str) -> tuple
     alive, awake, eating, speed = np.asarray(totals).T
     gone = {name: np.asarray(getattr(worlds.tally, name) - getattr(first.tally, name)) for name in ("births", "killed", "starved", "aged")}
     traded = np.asarray(worlds.tally.traded - first.tally.traded)
-    plants, flesh = config.energy_per_food * traded[:, 0], config.energy_per_carcass * traded[:, 1] + traded[:, 5]
-    meals = np.maximum(plants + flesh, 1e-9)
+    plants, dark, flesh = config.energy_per_food * traded[:, 0], config.energy_per_dark * traded[:, 3], config.energy_per_carcass * traded[:, 1] + traded[:, 5]
+    meals = np.maximum(plants + dark + flesh, 1e-9)
+    body, here = worlds.spores.body, np.asarray(worlds.spores.alive)
+    each = lambda values: ((np.asarray(values) * here).sum(axis=1) / np.maximum(here.sum(axis=1), 1)).tolist()  # noqa: E731
     sums = Sums(
         alive_at_start=np.asarray(first.spores.alive.sum(axis=1)).tolist(),
         alive=np.asarray(worlds.spores.alive.sum(axis=1)).tolist(),
@@ -187,9 +193,11 @@ def run(worlds: World, config: WorldConfig, decisions: int, water: str) -> tuple
         awake=(awake / np.maximum(alive, 1)).tolist(),
         eating=(eating / np.maximum(awake, 1)).tolist(),
         speed=(speed / np.maximum(awake, 1)).tolist(),
-        from_plants=(plants / meals).tolist(),
+        from_light_food=(plants / meals).tolist(),
+        from_dark_food=(dark / meals).tolist(),
         from_carcasses=(flesh / meals).tolist(),
         bitten=(traded[:, 2] / meals).tolist(),
+        **{name: each(values) for name, values in {"parts": (body.size > 0).sum(axis=2), "muscle": (body.size * body.muscle).sum(axis=2), "generation": worlds.spores.generation}.items()},
     )
     seconds = {"trace": traced - begun, "compile": compiled - traced, "run": time.perf_counter() - compiled}
     return worlds, sums, wrong, seconds
@@ -246,7 +254,7 @@ def report(sums: Sums) -> str:
     """The numbers of every seed and their average, as text."""
     lines = [f"{'':24}{'mean':>8}   each seed"]
     for name, values in sums.model_dump().items():
-        style = "{:.4f}" if name == "speed" else "{:.1%}" if isinstance(values[0], float) else "{:.0f}"
+        style = "{:.4f}" if name == "speed" else "{:.2f}" if name in ("parts", "muscle", "generation") else "{:.1%}" if isinstance(values[0], float) else "{:.0f}"
         mean = f"{np.mean(values):.1f}" if style == "{:.0f}" else style.format(np.mean(values))
         lines.append(f"{name.replace('_', ' '):24}{mean:>8}   {'  '.join(style.format(value) for value in values)}")
     return "\n".join(lines)

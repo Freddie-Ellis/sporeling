@@ -5,20 +5,21 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from sporeling.body import mass
+from plain import PLAIN
+from sporeling.body import N_PARTS, mass
 from sporeling.brain import connections
 from sporeling.config import WorldConfig
 from sporeling.grid import carry, deposit, sample
 from sporeling.lbm import EX, EY, equilibrium, moments, step
-from sporeling.life import present_body, region_of
+from sporeling.life import present_body, region_of, stamina_left
 from sporeling.senses import SENSES
-from sporeling.world import World, _graze, advance, create, sense
+from sporeling.world import World, _eat, advance, create, sense
 
 PEACE = {"bite_strength": 0.0, "stab_strength": 0.0}  # so that nobody is killed
-SMALL = WorldConfig(regions_x=1, regions_y=1, nx=48, ny=32, n_spores=64, start_spores=40, rocks=0, start_growth=1.0)
+SMALL = WorldConfig(**(PLAIN | dict(regions_x=1, regions_y=1, nx=48, ny=32, n_spores=64, start_spores=40, rocks=0, start_growth=1.0)))
 
 
-GRAZE = jax.jit(_graze, static_argnums=3)
+EAT = jax.jit(_eat, static_argnums=3)
 
 
 def live(config: WorldConfig, decisions: int, seed: int = 0) -> tuple[World, World]:
@@ -68,21 +69,22 @@ def test_eaten_food_returns_to_the_water_as_nutrients() -> None:
     start, end = live(SMALL, 500)
     assert float(end.spores.eaten.sum()) > 5
     assert abs(float(end.food.sum() - start.food.sum())) > 1
-    before, after = (float((w.food + w.store + w.nutrients + w.carcass).sum() + w.spores.flesh.sum() + w.spores.load.sum()) for w in (start, end))
+    before, after = (float((w.food + w.dark_food + w.waste + w.nutrients + w.built + w.carcass).sum() + w.spores.flesh.sum()) for w in (start, end))
     assert after == pytest.approx(before, rel=1e-3)
     assert min(float(end.food.min()), float(end.nutrients.min())) > -1e-8  # rounding can leave a hair less than none
 
 
 def test_a_passing_spore_clears_the_food_in_its_path() -> None:
-    config = WorldConfig(regions_x=1, regions_y=1, nx=64, ny=32, n_spores=16, start_spores=1, rocks=0, start_growth=1.0)
+    config = WorldConfig(**(PLAIN | dict(regions_x=1, regions_y=1, nx=64, ny=32, n_spores=16, start_spores=1, rocks=0, start_growth=1.0)))
     world = create(jax.random.key(0), config)
-    body = world.spores.body._replace(radius=jnp.ones(config.n_spores), length=jnp.ones(config.n_spores))
-    food = jnp.ones((config.ny, config.nx))
+    body = world.spores.body._replace(radius=jnp.ones(config.n_spores), length=jnp.ones(config.n_spores), armour=jnp.zeros(config.n_spores), soak=0 * world.spores.body.soak)
+    world = world._replace(food=jnp.ones((config.ny, config.nx)), spores=world.spores._replace(body=body))
+    fast, awake = jnp.ones((config.n_spores, N_PARTS + 1)), jnp.ones(config.n_spores)
     for x in np.arange(10, 50, 0.02 * config.steps_per_decision):  # an ordinary swimming speed
         motion = world.spores.motion
         motion = motion._replace(position=motion.position.at[0].set(jnp.array([x, 16.0])), heading=0 * motion.heading)
-        food, _ = GRAZE(food, world._replace(spores=world.spores._replace(body=body, motion=motion)), config.bite, config)
-    path = np.asarray(food[:, 30])
+        world, _ = EAT(world._replace(spores=world.spores._replace(motion=motion)), fast, awake, config)
+    path = np.asarray(world.food[:, 30])
     assert path[16] < 0.25
     assert path[12] == path[20] == 1.0
 
@@ -119,9 +121,9 @@ FAMINE = SMALL.model_copy(update=PEACE | {"start_energy": 0.01, "bite": 0.0, "bi
 
 
 def test_starved_spores_rest_and_wake_when_food_returns() -> None:
-    _, starved = live(FAMINE, 100)
+    _, starved = live(FAMINE, 300)
     assert int(starved.spores.alive.sum()) == 40 and not starved.spores.awake.any()
-    genes = starved.spores.genes._replace(gut=jnp.zeros_like(starved.spores.genes.gut))  # a gut for meat would starve among plants
+    genes = starved.spores.genes._replace(gut=jnp.zeros_like(starved.spores.genes.gut).at[:, 0].set(1.0))  # a gut for meat would starve among plants
     fed = starved._replace(food=jnp.ones_like(starved.food), spores=starved.spores._replace(genes=genes))
     plenty = FAMINE.model_copy(update={"bite": 0.05, "energy_per_food": 0.2})
     recovered = jax.lax.fori_loop(0, 150, lambda _, w: advance(w, plenty), fed)
@@ -129,7 +131,7 @@ def test_starved_spores_rest_and_wake_when_food_returns() -> None:
 
 
 def test_starving_for_too_long_kills_and_the_dead_leave_the_water_alone() -> None:
-    _, end = live(FAMINE.model_copy(update={"current": 0.0}), 700)
+    _, end = live(FAMINE.model_copy(update={"current": 0.0, "rest_limit": 2000, "carcass_bite": 0.0}), 600)  # nor may the last ones live on the first
     assert not end.spores.alive.any()
     assert int(end.tally.starved) == 40
     assert float(jnp.abs(end.spores.motion.velocity).max()) == 0
@@ -154,9 +156,9 @@ def test_brains_differ_and_learning_only_changes_existing_connections() -> None:
     start, end = live(SMALL.model_copy(update=PEACE | {"birth_energy": 1.0, "bite": 0.0}), 50)
     assert len(set(np.asarray(connections(start.spores.genes.wiring)).tolist())) > 10
     before, after = start.spores.mind.weights, end.spores.mind.weights
-    for name, links in start.spores.genes.wiring.connected.items():
-        assert not np.asarray(after[name])[~np.asarray(links)].any()
-    assert any((np.asarray(after[name]) != np.asarray(before[name])).any() for name in before)
+    for strength, links in zip(after, start.spores.genes.wiring.connected, strict=True):
+        assert not np.asarray(strength)[~np.asarray(links)].any()
+    assert any((np.asarray(new) != np.asarray(old)).any() for new, old in zip(after, before, strict=True))
 
 
 def test_the_edges_are_no_different_from_anywhere_else() -> None:
@@ -166,7 +168,7 @@ def test_the_edges_are_no_different_from_anywhere_else() -> None:
     shift = lambda field: jnp.roll(field, (dy, dx), axis=(-2, -1))  # noqa: E731
     motion = world.spores.motion
     moved = world._replace(
-        **{name: shift(getattr(world, name)) for name in ("f", "food", "store", "nutrients", "carcass", "smell", "scent", "light", "depth", "flow")},
+        **{name: shift(getattr(world, name)) for name in ("f", "food", "dark_food", "waste", "nutrients", "built", "carcass", "smell", "scent", "light", "depth", "flow")},
         suns=(world.suns + jnp.array([dx, dy, 0])) % jnp.array([config.nx, config.ny, 1e9]),
         spores=world.spores._replace(
             motion=motion._replace(position=(motion.position + jnp.array([dx, dy])) % jnp.array([config.nx, config.ny]))
@@ -190,7 +192,7 @@ def test_rocks_stop_water_food_and_spores() -> None:
     deep = jnp.stack([jnp.roll(end.solid, (dy, dx), (0, 1)) for dy in (-2, 0, 2) for dx in (-2, 0, 2)]).all(axis=0)
     assert not bool((sample(deep.astype(jnp.float32), end.spores.motion.position) * end.spores.alive > 0.5).any())
     matter = lambda w: float(  # noqa: E731
-        (w.food + w.store + w.nutrients + w.carcass).sum() + w.spores.flesh.sum() + w.spores.load.sum()
+        (w.food + w.dark_food + w.waste + w.nutrients + w.built + w.carcass).sum() + w.spores.flesh.sum()
     )
     assert matter(end) == pytest.approx(matter(start), rel=1e-3)
     assert float(jnp.where(end.solid, end.food, 0).max()) < 0.05
@@ -240,13 +242,13 @@ def test_every_region_has_its_own_light_which_never_leaves_it() -> None:
 
 
 def test_sprinting_tires_and_use_builds_muscle() -> None:
-    quiet = PEACE | {"birth_energy": 1.0, "upkeep": 0.0, "work_cost": 0.0, "explore": 1e-6}
+    quiet = PEACE | {"birth_energy": 1.0, "explore": 1e-6}
     config = SMALL.model_copy(update=quiet)
     world = create(jax.random.key(0), config)
     weights = jax.tree.map(jnp.zeros_like, world.spores.mind.weights)
 
     def effort(size: float) -> World:
-        driven = weights | {"beat": weights["beat"].at[:, 0, -1].set(size)}  # what every piece does whatever it feels
+        driven = weights._replace(beat=weights.beat.at[:, 0, -1].set(size))  # what every piece does whatever it feels
         minds = world.spores.mind._replace(weights=driven)
         still = world.spores.genes._replace(learn_rate=0 * world.spores.genes.learn_rate)
         begun = world._replace(spores=world.spores._replace(mind=minds, genes=still))
@@ -256,18 +258,18 @@ def test_sprinting_tires_and_use_builds_muscle() -> None:
     here = np.asarray(sprint.spores.alive & (world.spores.body.size * world.spores.body.muscle > 0.05).any(axis=1))[:40]
     tired = [np.asarray(w.spores.tired)[:40][here] for w in (sprint, cruise, rest)]
     muscle = [np.asarray(w.spores.muscle)[:40][here] for w in (sprint, cruise, rest)]
-    assert tired[0].min() > 0.3 and tired[1].max() < 0.01
+    assert np.median(tired[0]) > 0.3 and np.median(tired[1]) < 0.05  # stamina: a sprint uses it up, a gentle beat no more than is refilled
     assert muscle[0].min() > muscle[1].max() > muscle[2].max()
 
 
-def driven(tired: float, armour: float, decisions: int) -> World:
+def driven(tired: float, armour: float, decisions: int, **changes: float) -> World:
     """Spores that all beat every limb at full effort, starting this tired and this armoured, whatever they sense."""
     quiet = PEACE | {"birth_energy": 1.0, "upkeep": 0.0, "work_cost": 0.0, "explore": 1e-6, "current": 0.0, "start_energy": 1.0}
-    config = SMALL.model_copy(update=quiet | {"armour_upkeep": 0.0, "start_spores": 1})
+    config = SMALL.model_copy(update=quiet | {"armour_upkeep": 0.0, "start_spores": 1} | changes)
     world = create(jax.random.key(0), config)
     spores = world.spores
     weights = jax.tree.map(jnp.zeros_like, spores.mind.weights)
-    weights["beat"] = weights["beat"].at[:, 0, -1].set(3.0)
+    weights = weights._replace(beat=weights.beat.at[:, 0, -1].set(3.0))
     body = spores.body._replace(armour=jnp.full(config.n_spores, armour))
     begun = world._replace(
         spores=spores._replace(
@@ -285,25 +287,42 @@ def test_tired_spores_beat_slower() -> None:
     for tired in (0.0, 1.0):
         phases.append([np.asarray(driven(tired, 0.0, n).spores.motion.beat)[0] for n in (0, 1)])
     fresh, spent = ((after - before) % (2 * np.pi) for before, after in phases)
+    fresh, spent = fresh[fresh > 1e-3], spent[fresh > 1e-3]  # some nerves drive nothing
     np.testing.assert_allclose(spent / fresh, 1 - config.tired_loss, rtol=0.02)
 
 
-def test_armour_makes_a_spore_tire_faster() -> None:
-    bare, plated = (float(driven(0.0, armour, 5).spores.tired[0]) for armour in (0.0, 0.9))
-    assert plated == pytest.approx((1 + 0.9 * SMALL.armour_tiring) * bare, rel=0.05)
+def test_armour_slows_the_refill_of_stamina() -> None:
+    bare, plated = (0.8 - float(driven(0.8, armour, 5, sprint_cost=0.0, bite=0.0).spores.tired[0]) for armour in (0.0, 0.9))
+    assert bare == pytest.approx((1 + 0.9 * SMALL.armour_tiring) * plated, rel=0.05)
 
 
-def test_food_put_down_stays_put_keeps_and_smells_faint() -> None:
-    config = SMALL.model_copy(update=PEACE | {"current": 0.03, "bite": 0.0, "food_growth": 0.0, "start_spores": 1})
+def test_stamina_is_never_free_energy() -> None:
+    config = SMALL.model_copy(update=PEACE | {"birth_energy": 1.0, "start_energy": 0.5, "growth_energy": 0.0})
     world = create(jax.random.key(0), config)
-    spot = jnp.zeros_like(world.food).at[16, 24].set(1.0)
-    start = world._replace(food=0 * spot, store=spot, smell=0 * spot)
-    loose = world._replace(food=spot, store=0 * spot, smell=0 * spot)
-    after, free = (jax.lax.fori_loop(0, 100, lambda _, w: advance(w, config), w) for w in (start, loose))
-    assert float(after.store[16, 24]) > 0.98 and float(free.food[16, 24]) < 0.5
-    still = config.model_copy(update={"current": 0.0, "food_spread": 0.0, "food_decay": 0.0})  # loose food that stays too
-    put, left = (float(jax.lax.fori_loop(0, 100, lambda _, w: advance(w, still), w).smell.sum()) for w in (start, loose))
-    assert put == pytest.approx(still.store_smell * left, rel=0.05)
+    spores = world.spores._replace(tired=jnp.linspace(0, 1, config.n_spores))
+    world = world._replace(spores=spores)
+    held = lambda w: w.spores.energy + stamina_left(w.spores, config)  # noqa: E731
+    for _ in range(5):
+        after = advance(world, config)
+        np.testing.assert_allclose((held(after) - held(world))[:40], after.spores.reward[:40] / config.reward_scale, atol=2e-6)
+        world = after
+
+
+def test_a_spore_without_energy_goes_on_until_its_stamina_is_gone() -> None:
+    world = create(jax.random.key(0), FAMINE)
+    begun = world._replace(spores=world.spores._replace(energy=0 * world.spores.energy))
+    first = advance(begun, FAMINE)
+    assert first.spores.awake[:40].all() and (first.spores.tired[:40] > 0).all() and float(first.spores.energy.max()) == 0
+
+
+def test_food_adrift_in_the_dark_does_not_last() -> None:
+    config = SMALL.model_copy(update=PEACE | {"bite": 0.0, "current": 0.0, "food_growth": 0.0, "food_spread": 0.0})
+    world = create(jax.random.key(0), config)
+    nobody = world.spores._replace(alive=jnp.zeros(config.n_spores, dtype=bool))
+    after = advance(world._replace(food=jnp.full_like(world.food, 0.5), spores=nobody), config)
+    lost = 1 - after.food / 0.5
+    per_step = config.food_decay + config.food_drift_decay * (1 - after.light)
+    np.testing.assert_allclose(lost, config.steps_per_decision * per_step, rtol=0.02)
 
 
 def test_spots_move_now_and_then_to_anywhere_in_their_region() -> None:

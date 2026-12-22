@@ -18,7 +18,7 @@ DECISIONS_PER_FRAME = 2
 
 def run_replay() -> list[Path]:
     """Write one replay page for each moment, next to the round it came from."""
-    place = RUNS / ROUND if ROUND else max(RUNS.glob("*/round-*/longest_lived.npz")).parent
+    place = RUNS / ROUND if ROUND else max(RUNS.glob("*/round-*/founders.npz")).parent
     moments = moments_to_watch(place) if STEP is None else {"Chosen moment": STEP}
     config = read_info(place).config
     pages: list[Path] = []

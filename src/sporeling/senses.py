@@ -12,6 +12,7 @@ import jax.numpy as jnp
 from sporeling.body import (
     MAX_DEPTH,
     MAX_FIN,
+    MAX_RADIUS,
     MAX_REACH,
     N_EYES,
     N_NERVES,
@@ -25,36 +26,42 @@ from sporeling.body import (
     of_nerve,
     pose,
     sharpness,
+    turned,
 )
 from sporeling.config import WorldConfig
 from sporeling.contact import Near, Touch, apart
-from sporeling.display import hue_gap, shown_hue, shown_pattern
+from sporeling.display import PATTERNS, shown_hue, shown_pattern
 from sporeling.grid import sample
 
-SEEN: tuple[str, ...] = (  # what each eye reports, of the closest spore in its view unless it says otherwise
+SEEN: tuple[str, ...] = (  # what each eye reports, of the closest spore in its view unless it says otherwise. No judgements: those are for brains
     "spore",  # how close it is
-    "likeness",
-    "colour",
-    "bulk",  # above 0 if it is bigger
-    "resting",
-    "approaching",
-    "attacking",  # it bit or stabbed someone in the last decision
-    "wounded",
-    "carrying",
+    "colour",  # where its colour lies on the colour circle, as two numbers
+    "tint",
+    "pattern",
+    "size",
+    "closing",  # speed towards the eye
+    "crossing",  # speed across the view, to the left
+    "beating",  # how hard its limbs are at work
     "rock",  # how close rock is, whatever else is in view
+    "built",  # the same for what spores have built
 )
-BODY: tuple[str, ...] = ("Hunger", "Tiredness", "Strength", "Growth", "Carrying", "Turning")
+BODY: tuple[str, ...] = ("Hunger", "Tiredness", "Strength", "Growth", "Turning", "Own colour", "Own tint")
+NOSED: tuple[str, ...] = ("Pressure", "Food smell", "Dark food smell", "Carcass smell", "Scent")  # what each nose reports
 SENSES: tuple[str, ...] = (
-    *(f"{kind} {i}" for kind in ("Pressure", "Food smell", "Carcass smell", "Scent") for i in range(1, N_SENSORS + 1)),
+    *(f"{kind} {i}" for kind in NOSED for i in range(1, N_SENSORS + 1)),
     "Food smell level",
+    "Dark food smell level",
     "Carcass smell level",
     "Scent level",
     "Taste of food",
+    "Taste of dark food",
     "Taste of carcass",
+    "Light",
     *(f"Eye {i} {what}" for i in range(1, N_EYES + 1) for what in SEEN),
     "Touch ahead",
     "Touch left",
     "At mouth",
+    "Held",
     *(f"Beat {i}" for i in range(1, N_NERVES + 1)),
     "Wounds",
     "Bitten",
@@ -76,18 +83,19 @@ def _contrast(ring: jax.Array) -> jax.Array:
 def look_out(
     body: Body,
     motion: Motion,
-    awake: jax.Array,
     hue: jax.Array,
     look: jax.Array,
-    doing: tuple[jax.Array, jax.Array, jax.Array],
+    beating: jax.Array,
     near: Near,
     solid: jax.Array,
+    built: jax.Array,
     config: WorldConfig,
 ) -> jax.Array:
-    """What every eye sees, shape (n, N_EYES, len(SEEN)): the closest spore in its view that no rock
-    hides, and rock in its middle.
+    """What every eye sees, shape (n, N_EYES, len(SEEN)): the closest spore in its view that nothing hides, and rock and
+    built matter in its middle.
 
-    `doing` is what others can see of each spore: whether it is attacking, its wounds, and how full its load is.
+    `beating` is how hard the limbs of each spore work, 0 to 1, and `built` how thick the matter in each cell is, 0 to 1. Rock hides what
+    is behind it, and so does thick built matter.
     """
     gap = apart(motion.position[near.index], motion.position[:, None], config)  # (n, others, 2)
     distance = jnp.maximum(jnp.linalg.norm(gap, axis=-1), 1e-3)
@@ -96,33 +104,32 @@ def look_out(
     closeness = 1 - distance[:, None] / jnp.maximum(body.eye_range, 1e-3)[..., None]
     part = (jnp.arange(LOOKS_BETWEEN) + 1) / (LOOKS_BETWEEN + 1)
     between = motion.position[:, None, None] + gap[:, :, None] * part[:, None]  # (n, others, LOOKS_BETWEEN, 2)
-    clear = (sample(solid, between) < 0.5).all(axis=-1)
+    clear = (sample(jnp.maximum(solid, built), between) < 0.5).all(axis=-1)
     in_view = (near.real & clear)[:, None] & (inline > jnp.cos(body.eye_width)[..., None]) & (closeness > 0)
     seen_at = jnp.where(in_view, closeness, 0.0)
     which = jnp.argmax(seen_at, axis=-1)  # (n, eyes)
     close = jnp.max(seen_at, axis=-1)
     other = jnp.take_along_axis(near.index, which, axis=1)
     shown, pattern = shown_hue(hue, look), shown_pattern(look)
-    alike = 0.5 * jnp.cos(2 * jnp.pi * hue_gap(shown[other], shown[:, None])) + 0.5 * (pattern[other] == pattern[:, None])
     seen = close > 0
 
     steps = (jnp.arange(LOOKS_ALONG) + 1) / LOOKS_ALONG
     ahead = extent(body, body.eye_place)[..., None] + body.eye_range[..., None] * steps
     points = motion.position[:, None, None] + ahead[..., None] * gaze[:, :, None]
-    rock = ((sample(solid, points) > 0.5) * (1 - 0.9 * steps)).max(axis=-1) * (body.eye_range > 0)
-    attacking, wound, load = doing
-    closing = ((motion.velocity[:, None] - motion.velocity[other]) * gaze).sum(axis=-1)
+    rock, wall = (((sample(field, points) > 0.5) * (1 - 0.9 * steps)).max(axis=-1) * (body.eye_range > 0) for field in (solid, built))
+    towards = motion.velocity[other] - motion.velocity[:, None]
+    turn = 2 * jnp.pi * shown[other]
     found = [
         close,
-        alike * seen,
-        jnp.cos(2 * jnp.pi * shown[other]) * seen,
-        jnp.tanh(2 * (body.radius[other] - body.radius[:, None])) * seen,
-        (~awake[other] & seen).astype(jnp.float32),
-        jnp.tanh(closing / config.charge_speed) * seen,
-        (attacking[other] & seen).astype(jnp.float32),
-        jnp.tanh(4 * wound[other]) * seen,
-        load[other] * seen,
+        jnp.cos(turn) * seen,
+        jnp.sin(turn) * seen,
+        (pattern[other] + 1) / len(PATTERNS) * seen,
+        body.radius[other] / MAX_RADIUS * seen,
+        jnp.tanh(-(towards * gaze).sum(axis=-1) / config.charge_speed) * seen,
+        jnp.tanh((towards * turned(gaze)).sum(axis=-1) / config.charge_speed) * seen,
+        beating[other] * seen,
         rock,
+        wall,
     ]
     return jnp.stack(found, axis=-1)
 
@@ -142,16 +149,19 @@ def feel(
     touch: Touch,
     sights: jax.Array,
     pressure: jax.Array,
-    smells: tuple[jax.Array, jax.Array, jax.Array],
-    tastes: tuple[jax.Array, jax.Array],
+    smells: tuple[jax.Array, ...],
+    tastes: tuple[jax.Array, jax.Array, jax.Array],
+    light: jax.Array,
     wound: jax.Array,
-    inner: tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array],
+    inner: tuple[jax.Array, jax.Array, jax.Array, jax.Array],
+    shown: jax.Array,
     config: WorldConfig,
 ) -> jax.Array:
     """All `SENSES` of every spore, roughly within [-1, 1].
 
-    `pressure`, `smells` (food, carcass, scent) and `tastes` (food, carcass) are fields; `wound` and energy are shares of a full
-    reserve; `inner` is energy, tiredness, muscle, growth and how full its load is, each from 0 to 1.
+    `pressure`, `smells` (food, dark food, carcass, scent), `tastes` (food, dark food, carcass) and `light` are fields; `wound` and energy are
+    shares of a full reserve; `inner` is energy, tiredness (the share of its stamina that is spent), muscle and growth, each from
+    0 to 1; `shown` is the colour it wears.
     """
     skin = motion.position[:, None] + nose_places(body, motion, config)
     pushed = sample(pressure, skin)
@@ -165,13 +175,14 @@ def feel(
         [
             pushed * body.nose,
             *(_contrast(nose) * body.nose for nose in noses),
-            jnp.stack([*levels, sample(tastes[0], motion.position), sample(tastes[1], lips)], axis=1),
+            jnp.stack([*levels, *(sample(taste, motion.position) for taste in tastes[:2]), sample(tastes[2], lips), sample(light, motion.position)], axis=1),
             sights.reshape(sights.shape[0], -1),
             jnp.tanh(2 * touch.side),
             touch.at_mouth[:, None].astype(jnp.float32),
+            jnp.tanh(touch.held)[:, None],
             jnp.sin(motion.beat),
             jnp.tanh(jnp.stack([4 * wound, bitten], axis=1)),
-            jnp.stack([1 - energy, *others, jnp.tanh(motion.spin / SPIN_SCALE)], axis=1),
+            jnp.stack([1 - energy, *others, jnp.tanh(motion.spin / SPIN_SCALE), jnp.cos(2 * jnp.pi * shown), jnp.sin(2 * jnp.pi * shown)], axis=1),
         ],
         axis=1,
     )
@@ -180,17 +191,20 @@ def feel(
 class Tables(NamedTuple):
     """The same senses as lists, one row for each part of the body. A row for something the body lacks is all 0."""
 
-    pieces: jax.Array  # (n, N_PARTS, 16)
+    pieces: jax.Array  # (n, N_PARTS, 19)
     eyes: jax.Array  # (n, N_EYES, len(SEEN) + 2): what it sees, then cos and sin of where it sits
-    noses: jax.Array  # (n, N_SENSORS, 6): pressure, food, carcass, scent, then cos and sin of where it is now
-    whole: jax.Array  # (n, 16) smell levels and tastes, touch and pain, the state of the body
+    noses: jax.Array  # (n, N_SENSORS, 7): `NOSED`, then cos and sin of where it is now
+    whole: jax.Array  # (n, 21) smell levels, tastes and light, touch and pain, the state of the body
 
 
-def tables(felt: jax.Array, body: Body, motion: Motion, config: WorldConfig) -> Tables:
-    """`felt`, as `feel` gives it, sorted by the part of the body it comes from. Directions are from the heading."""
+def tables(felt: jax.Array, body: Body, motion: Motion, touching: jax.Array, config: WorldConfig) -> Tables:
+    """`felt`, as `feel` gives it, sorted by the part of the body it comes from. Directions are from the heading.
+
+    `touching` says which parts have their tip against something, (n, N_PARTS).
+    """
     n = felt.shape[0]
     noses, levels, eyes, touch, _, pain = jnp.split(felt, _ENDS, axis=1)
-    noses = jnp.moveaxis(noses.reshape(n, 4, N_SENSORS), 1, 2)
+    noses = jnp.moveaxis(noses.reshape(n, len(NOSED), N_SENSORS), 1, 2)
     eyes = eyes.reshape(n, N_EYES, len(SEEN))
 
     def way(place: jax.Array) -> jax.Array:
@@ -200,7 +214,7 @@ def tables(felt: jax.Array, body: Body, motion: Motion, config: WorldConfig) -> 
     limbs = pose(body, motion, config)
     phase = of_nerve(motion.beat, body) + body.lag
     full = of_nerve(motion.tank, body) * (body.jet > 0)
-    makeup = [body.size / MAX_FIN, body.width, body.muscle, body.hard, body.fat, sharpness(body), jnp.sin(phase), body.jet, full]
+    makeup = [body.size / MAX_FIN, body.width, body.muscle, body.hard, body.fat, sharpness(body), jnp.sin(phase), body.jet, full, body.soak, body.glue, touching]
     pieces = jnp.concatenate(
         [
             jnp.ones((n, body.size.shape[1], 1)),

@@ -51,9 +51,11 @@ class Body(NamedTuple):
     lean: jax.Array  # angle between it and straight out from the trunk, or from the direction of its parent
     size: jax.Array  # length; 0 means no part
     width: jax.Array  # 0 is a needle, 1 a broad blade
-    muscle: jax.Array  # share of its tissue that is muscle; this and the next three add up to 1
+    muscle: jax.Array  # share of its tissue that is muscle; this and the next five add up to 1
     hard: jax.Array
     fat: jax.Array
+    soak: jax.Array  # takes in food from the water
+    glue: jax.Array  # holds what the tip touches, when the spore wants it to
     jet: jax.Array  # share that is hollow and squirts water; always 0 unless `jets` is on
     side: jax.Array  # 1 on the left and -1 on the right of a mirrored pair, which sweep opposite ways
     lag: jax.Array  # how far it beats behind its nerve, radians
@@ -101,6 +103,16 @@ def sharpness(body: Body) -> jax.Array:
 def larder(body: Body) -> jax.Array:
     """Fat in each part, as length times width."""
     return body.fat * body.size * body.width
+
+
+def sinew(body: Body) -> jax.Array:
+    """Muscle in each part, as length times width."""
+    return body.muscle * body.size * body.width
+
+
+def sponge(body: Body) -> jax.Array:
+    """Food-taking tissue in each part, as length times width."""
+    return body.soak * body.size * body.width
 
 
 def turned(way: jax.Array) -> jax.Array:
@@ -152,6 +164,23 @@ def to_nerves(wanted: jax.Array, body: Body) -> jax.Array:
     """The effort of every nerve, (n, N_NERVES), when each part asks for its own, (n, N_PARTS): the average over its parts."""
     asks = jax.nn.one_hot(body.nerve, N_NERVES) * (body.size > 0)[..., None]
     return (asks * wanted[..., None]).sum(axis=1) / jnp.maximum(asks.sum(axis=1), 1)
+
+
+def arm_of(body: Body) -> jax.Array:
+    """The arm that the pieces on each nerve swing on, (n, N_NERVES): how fast their middles move when it beats, in cells per radian.
+
+    A piece further out is swung by every joint before it as well as its own, so the arm grows steeply along a limb. It is
+    averaged so that the work of a beat is the cube of the arm times the length of limb.
+    """
+    own, parent = swing_of(body), jnp.maximum(body.parent, 0)
+    inner = lambda values, first: jnp.where(body.parent < 0, first, jnp.take_along_axis(values, parent, axis=1))  # noqa: E731
+    turning, tip = own, own * (body.radius[:, None] + body.size)
+    for _ in range(MAX_DEPTH):  # each pass settles the pieces one step further from the trunk
+        root = inner(tip, own * body.radius[:, None])
+        turning = inner(turning, 0.0) + own
+        tip, middle = root + turning * body.size, root + 0.5 * turning * body.size
+    wired = jax.nn.one_hot(body.nerve, N_NERVES) * (body.size * own)[..., None]
+    return jnp.cbrt((wired * middle[..., None] ** 3).sum(axis=1) / jnp.maximum(wired.sum(axis=1), 1e-6))
 
 
 def pose(body: Body, motion: Motion, config: WorldConfig, beat_speed: jax.Array | None = None, bending: jax.Array | None = None) -> Pose:
@@ -216,15 +245,14 @@ def swim(
     contact: jax.Array,
     strength: jax.Array,
     config: WorldConfig,
-    laden: jax.Array | float = 0.0,
-) -> tuple[Motion, jax.Array, jax.Array, jax.Array]:
+) -> tuple[Motion, jax.Array, jax.Array, jax.Array, jax.Array]:
     """One step under the forces from the water.
 
     `effort` is (n, N_NERVES) in [-1, 1]: positive rows towards the tail, negative towards the nose, and jets squirt when it
     is high. `steer` is (n,) in [-1, 1], where the limbs that steer should bend to. `contact` is the force from other
-    spores and rocks, `strength` how much faster than normal the limbs beat, and `laden` how full its load is, 0 to 1.
-    Returns the new motion, the force field on the water (equal and opposite), and the work each spore's beating and its
-    jets did.
+    spores and rocks, and `strength` how much faster than normal the limbs beat.
+    Returns the new motion, the force field on the water (equal and opposite), the work each spore's beating and its
+    jets did, and how fast water passes each part and, last, the trunk, (n, N_PARTS + 1).
     """
     ny, nx = ux.shape
     flow = soften(jnp.stack([ux, uy], axis=-1), config.softness)
@@ -232,7 +260,9 @@ def swim(
     ahead = direction(motion.heading)[:, None]
 
     # ---- limbs ----
-    beat_speed = config.beat_rate * strength[:, None] * jnp.sqrt(jnp.abs(effort))  # drag grows as speed squared, so thrust grows as effort
+    # drag grows as speed squared, so thrust grows as effort; a long arm is heavy to swing, so it beats slower
+    slower = config.beat_arm / jnp.maximum(arm_of(body), config.beat_arm)
+    beat_speed = config.beat_rate * strength[:, None] * jnp.sqrt(jnp.abs(effort)) * slower
     bending = config.steer_rate * (jnp.clip(steer, -1, 1) - motion.bend)
     limbs = pose(body, motion, config, beat_speed, bending)
     along, across = direction(limbs.angle), direction(limbs.angle + jnp.pi / 2)
@@ -274,8 +304,8 @@ def swim(
     # moving sideways, and is slow to turn.
     skin = turned(facing)
     aside, past = (slide[:, N_PARTS:] * facing).sum(axis=-1), (slide[:, N_PARTS:] * skin).sum(axis=-1)
-    # Plates and loads stand out from the skin, so they add drag whichever way a trunk moves or turns.
-    rough = 1 + (config.armour_drag * body.armour + config.load_drag * laden)[:, None]
+    # Plates stand out from the skin, so they add drag whichever way a trunk moves or turns.
+    rough = 1 + config.armour_drag * body.armour[:, None]
     viscous = 4 * jnp.pi * config.viscosity * share * rough
     a, b = half_axes(body)
     edge = (2 * jnp.pi * jnp.sqrt((a**2 + b**2) / 2))[:, None] * share
@@ -313,4 +343,6 @@ def swim(
         bend=motion.bend + bending,
     )
     on_water = jnp.moveaxis(soften(deposit(-force, points, ny, nx), config.softness), -1, 0)
-    return moved, on_water, work * alive, squirted * alive
+    whole = jnp.linalg.norm(slide[:, N_PARTS:].mean(axis=1), axis=-1, keepdims=True)
+    passing = jnp.concatenate([jnp.linalg.norm(past_blade, axis=-1), whole], axis=1)
+    return moved, on_water, work * alive, squirted * alive, passing

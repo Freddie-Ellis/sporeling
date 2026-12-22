@@ -1,6 +1,6 @@
 """Fast mode: evolve spores over many worlds with no rendering: `python -m sporeling.fast`.
 
-Each round is one world, run until its time is up or everything has died. Its longest-lived spores found the next one.
+Each round is one world, run until its time is up or everything has died. A mix of its spores and new ones found the next, see `founding`.
 Everything is kept, so `python -m sporeling.replay` can render any moment, and `python -m sporeling.live` does the
 same with a window onto it.
 """
@@ -26,12 +26,12 @@ DECISIONS_PER_STAT = 25
 STATS_PER_SNAPSHOT = 40  # a replay recomputes at most this many statistics' worth of decisions first
 KEEP_SNAPSHOTS = 10  # latest rounds of an endless run that can still be replayed
 SEED = 0  # of the first round; each round gets its own water, light and starting places
-FOUNDERS: Path | None = None  # a longest_lived.npz to carry on from; None starts with unrelated random spores
+FOUNDERS: Path | None = None  # a founders.npz to carry on from; None starts with unrelated random spores
 
 
 def newest_survivors(config: WorldConfig, runs: Path = RUNS) -> Founders | None:
-    """The longest-lived spores of the last round that finished, if there is one."""
-    saved = sorted(runs.glob("*/round-*/longest_lived.npz"))
+    """The founders chosen at the end of the last round that finished, if there is one."""
+    saved = sorted(runs.glob("*/round-*/founders.npz"))
     if not saved:
         return None
     try:
@@ -51,7 +51,7 @@ def evolve(
     begin: Callable[[int, bool], None] | None = None,
     look_in: Callable[[World], None] | None = None,
 ) -> Path:
-    """Run worlds one after another, each founded by the longest-lived spores of the one before. No `rounds` means for ever.
+    """Run worlds one after another, each founded from the one before. No `rounds` means for ever.
 
     `begin` is told the number of each round and whether it has founders; `look_in` is as in `run_history`.
     """
@@ -71,7 +71,7 @@ def evolve(
             flush=True,
         )
         moments_to_watch(place)
-        founders = load_founders(place / "longest_lived.npz", config)
+        founders = load_founders(place / "founders.npz", config)
         old = folder / f"round-{number - KEEP_SNAPSHOTS:03d}" / "snapshots"
         if rounds is None and old.exists():
             shutil.rmtree(old)  # an endless run would fill the disk; its statistics and survivors stay

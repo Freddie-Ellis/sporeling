@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "pyright"]
 # Linux only (WSL): JAX publishes no CUDA wheels for native Windows.
 gpu = ["jax[cuda12]"]
 
@@ -26,3 +26,11 @@ sporeling = ["*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# The same checks as Pylance on "standard", which reads this too.
+[tool.pyright]
+include = ["src", "tests", "scripts"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.12"
+typeCheckingMode = "standard"

@@ -9,11 +9,11 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
-from sporeling.body import N_EYES, N_NERVES, N_PARTS, Body, Motion, direction, grown, larder, mass
+from sporeling.body import MAX_DEPTH, N_EYES, N_NERVES, N_PARTS, Body, Motion, direction, grown, larder, mass, sinew
 from sporeling.brain import Mind, newborn
 from sporeling.config import WorldConfig
 from sporeling.contact import Touch
-from sporeling.genes import Genes, mutate, random_genes
+from sporeling.genes import Genes, mix, mutate, random_genes
 from sporeling.plan import grow_bodies
 from sporeling.senses import SEEN
 
@@ -35,8 +35,10 @@ class Spores(NamedTuple):
     sights: jax.Array  # (n, N_EYES, len(SEEN)) what its eyes last saw
     wound: jax.Array  # energy it will take to heal; too deep a one kills, see `reserve`
     muscle: jax.Array  # 0 to 1, grows with use
-    tired: jax.Array  # 0 to 1
-    load: jax.Array  # (n, 2) food and carcass it is carrying
+    tired: jax.Array  # share of its stamina that is spent, 0 to 1; see `stamina_room`
+    tip_on: jax.Array  # (n, N_PARTS) what the tip of each part touches, see `contact.against`
+    whole: jax.Array  # (n, N_PARTS) how much of each part is there, 0 to 1: a lost one grows back
+    limb_wound: jax.Array  # (n, N_PARTS) energy it will take to heal each part; too deep a one severs it
     mind: Mind
     alive: jax.Array
     awake: jax.Array  # only ever true if alive
@@ -51,6 +53,7 @@ class Spores(NamedTuple):
     reward: jax.Array  # energy gained less energy spent over the last decision, scaled
     id: jax.Array  # never reused
     parent: jax.Array  # id, or -1 for a spore that drifted in
+    family: jax.Array  # id of the founder it descends from, by its dividing parents
     generation: jax.Array
     children: jax.Array
 
@@ -60,6 +63,7 @@ class Hall(NamedTuple):
 
     score: jax.Array  # (regions, HALL) see `longevity`; negative where nothing has entered yet
     genes: Genes
+    family: jax.Array  # (regions, HALL) see `Spores.family`
 
 
 class Founders(NamedTuple):
@@ -78,7 +82,7 @@ class Tally(NamedTuple):
     killed: jax.Array  # by deep wounds, or bitten to death while resting
     starved: jax.Array
     aged: jax.Array
-    traded: jax.Array  # (6,) food eaten, carcass eaten, energy bitten, energy given, wounds given by spikes, and energy the dead had left that was eaten
+    traded: jax.Array  # (6,) light food eaten, carcass eaten, wounds bitten, dark food eaten, wounds given by spikes, and energy the dead had left that was eaten
 
 
 def settle(key: jax.Array, genes: Genes, position: jax.Array, energy: jax.Array, first_id: jax.Array, body: Body | None = None) -> Spores:
@@ -98,14 +102,16 @@ def settle(key: jax.Array, genes: Genes, position: jax.Array, energy: jax.Array,
             tank=jnp.zeros((n, N_NERVES)),
             bend=zeros,
         ),
-        touch=Touch(jnp.zeros((n, 2)), zeros, zeros, whole, zeros, zeros, zeros, zeros, jnp.zeros(n, dtype=bool), zeros),
+        touch=Touch(jnp.zeros((n, 2)), zeros, zeros, whole, zeros, zeros, zeros, zeros, jnp.zeros(n, dtype=bool), zeros, zeros),
         squirting=jnp.zeros((n, N_PARTS), dtype=bool),
         look=jnp.zeros((n, 2)),
         sights=jnp.zeros((n, N_EYES, len(SEEN))),
         wound=zeros,
         muscle=zeros,
         tired=zeros,
-        load=jnp.zeros((n, 2)),
+        tip_on=jnp.full((n, N_PARTS), -1, dtype=jnp.int32),
+        whole=jnp.ones((n, N_PARTS)),
+        limb_wound=jnp.zeros((n, N_PARTS)),
         mind=jax.vmap(newborn)(genes.weights),
         alive=jnp.ones(n, dtype=bool),
         awake=jnp.ones(n, dtype=bool),
@@ -120,6 +126,7 @@ def settle(key: jax.Array, genes: Genes, position: jax.Array, energy: jax.Array,
         reward=zeros,
         id=first_id + jnp.arange(n, dtype=jnp.int32),
         parent=whole - 1,
+        family=first_id + jnp.arange(n, dtype=jnp.int32),
         generation=whole,
         children=whole,
     )
@@ -155,7 +162,7 @@ def remember(hall: Hall, spores: Spores, who: jax.Array, config: WorldConfig, en
         score, places = jax.lax.top_k(jnp.where(who & (here == region), lived, -1.0), min(entries, who.shape[0]))
         genes = jax.tree.map(lambda kept, new: jnp.concatenate([kept, new[places]]), old.genes, spores.genes)
         best, order = jax.lax.top_k(jnp.concatenate([old.score, score]), HALL)
-        return Hall(best, jax.tree.map(lambda gene: gene[order], genes))
+        return Hall(best, jax.tree.map(lambda gene: gene[order], genes), jnp.concatenate([old.family, spores.family[places]])[order])
 
     return jax.vmap(one)(jnp.arange(hall.score.shape[0]), hall)
 
@@ -163,8 +170,13 @@ def remember(hall: Hall, spores: Spores, who: jax.Array, config: WorldConfig, en
 def full_grown(spores: Spores, config: WorldConfig) -> jax.Array:
     """Matter in the body of each spore once it has finished growing."""
     body = spores.body
-    limbs = (body.size * (0.4 + 0.6 * body.width) * (1 + body.hard + body.fat)).sum(axis=1)
-    return config.body_matter * (mass(body) * (1 + 0.5 * body.armour) + 0.3 * limbs + 0.3 * body.jaw)
+    trunk = config.body_matter * (mass(body) * (1 + 0.5 * body.armour) + 0.3 * body.jaw)
+    return trunk + limb_matter(body, config).sum(axis=1)
+
+
+def limb_matter(body: Body, config: WorldConfig) -> jax.Array:
+    """Matter in each part, (n, N_PARTS)."""
+    return 0.3 * config.body_matter * body.size * (0.4 + 0.6 * body.width) * (1 + body.hard + body.fat)
 
 
 def growth(spores: Spores, config: WorldConfig) -> jax.Array:
@@ -173,8 +185,9 @@ def growth(spores: Spores, config: WorldConfig) -> jax.Array:
 
 
 def present_body(spores: Spores, config: WorldConfig) -> Body:
-    """The body each spore has now: what its genes describe, as far as it has grown."""
-    return grown(spores.body, growth(spores, config))
+    """The body each spore has now: what its genes describe, as far as it has grown and without the limbs it lost."""
+    body = grown(spores.body, growth(spores, config))
+    return body._replace(size=body.size * spores.whole)
 
 
 def reserve(body: Body, config: WorldConfig) -> jax.Array:
@@ -185,6 +198,43 @@ def reserve(body: Body, config: WorldConfig) -> jax.Array:
 def toughness(body: Body, config: WorldConfig) -> jax.Array:
     """What a trunk alone can store, which wounds are measured against: fat holds energy but does not make a spore harder to kill."""
     return config.reserve * body.radius**2
+
+
+def stamina_room(body: Body, config: WorldConfig) -> jax.Array:
+    """Most energy the fast store of each spore holds. Limbs with more muscle hold more, as limbs with more fat add to `reserve`."""
+    return config.stamina * body.radius**2 + config.muscle_stamina * sinew(body).sum(axis=1)
+
+
+def stamina_left(spores: Spores, config: WorldConfig) -> jax.Array:
+    """Energy in the fast store of each spore."""
+    return (1 - spores.tired) * stamina_room(present_body(spores, config), config)
+
+
+def spent_share(store: jax.Array, body: Body, config: WorldConfig) -> jax.Array:
+    """How tired a spore with this much in its fast store is."""
+    return jnp.clip(1 - store / stamina_room(body, config), 0, 1)
+
+
+def lose_limbs(spores: Spores, torn: jax.Array, config: WorldConfig) -> tuple[Spores, jax.Array]:
+    """Add new wounds to limbs, (n, N_PARTS), and take off each part that is wounded too deeply, with everything beyond it.
+
+    What is lost grows back slowly, never ahead of the part it grows on. Its matter is gone from the body, so it has to be eaten
+    again. Also returns that matter.
+    """
+    body, steps = spores.body, config.steps_per_decision
+    now = body.size * spores.whole
+    wound = spores.limb_wound * (1 - config.healing) ** steps + torn
+    off = (now > 0) & (wound > config.sever * now * (1 + body.hard))
+    parent = jnp.maximum(body.parent, 0)
+    inner = lambda values, first: jnp.where(body.parent < 0, first, jnp.take_along_axis(values, parent, axis=1))  # noqa: E731
+    for _ in range(MAX_DEPTH - 1):
+        off |= inner(off, False)
+    whole = jnp.where(off, 0.0, jnp.minimum(spores.whole + config.regrow * steps * spores.awake[:, None], 1.0))
+    for _ in range(MAX_DEPTH - 1):
+        whole = jnp.minimum(whole, inner(whole, 1.0))
+    left = spores.flesh * (limb_matter(body, config) * spores.whole * off).sum(axis=1) / jnp.maximum(full_grown(spores, config), 1e-9)
+    left = jnp.where(off.any(axis=1), left, 0.0)
+    return spores._replace(whole=whole, limb_wound=jnp.where(off, 0.0, wound), flesh=spores.flesh - left), left
 
 
 def die(spores: Spores, tally: Tally, hall: Hall, config: WorldConfig) -> tuple[Spores, Tally, Hall, jax.Array, jax.Array]:
@@ -201,7 +251,7 @@ def die(spores: Spores, tally: Tally, hall: Hall, config: WorldConfig) -> tuple[
     alive = spores.alive & ~starved & ~aged & ~killed
     motion = spores.motion._replace(velocity=spores.motion.velocity * alive[:, None], spin=spores.motion.spin * alive)
     tally = tally._replace(killed=tally.killed + killed.sum(), starved=tally.starved + starved.sum(), aged=tally.aged + aged.sum())
-    left, fat = spores.flesh * ~alive, config.fat_kept * spores.energy * ~alive
+    left, fat = spores.flesh * ~alive, config.fat_kept * (spores.energy + stamina_left(spores, config)) * spores.alive * ~alive
     spores = spores._replace(
         alive=alive, awake=spores.awake & alive, energy=spores.energy * alive, flesh=spores.flesh * alive, motion=motion,
         killed=jnp.where(spores.alive, killed, spores.killed),
@@ -210,10 +260,11 @@ def die(spores: Spores, tally: Tally, hall: Hall, config: WorldConfig) -> tuple[
 
 
 def reproduce(
-    key: jax.Array, spores: Spores, tally: Tally, wish: jax.Array, config: WorldConfig
+    key: jax.Array, spores: Spores, tally: Tally, wish: jax.Array, partner: jax.Array, config: WorldConfig
 ) -> tuple[Spores, Tally]:
-    """Spores that wish to and can afford it split in two: half the energy and body goes to a child with mutated
-    genes.
+    """Spores that wish to and can afford it split in two: a share of the energy and body goes to a child with mutated
+    genes, a bigger one the stronger the wish. Some of its genes come from `partner`, the place of a spore stuck to its
+    parent, or the parent's own.
 
     If fewer than `min_spores` are left, one unrelated spore also drifts in at each decision.
     """
@@ -233,10 +284,14 @@ def reproduce(
     passed_on = jax.tree.map(
         lambda born, now: born + config.inherit_learnt * (now[parents] - born), of_parents.weights, spores.mind.weights
     )
+    other = jax.tree.map(lambda gene: gene[partner[parents]], spores.genes)
+    mixed = jax.vmap(mix, in_axes=(0, 0, 0, None))(jax.random.split(jax.random.fold_in(keys[1], 1), BIRTHS), of_parents._replace(weights=passed_on), other, config)
     genes = jax.vmap(mutate, in_axes=(0, 0, None))(
-        jax.random.split(keys[1], BIRTHS), of_parents._replace(weights=passed_on), config
+        jax.random.split(keys[1], BIRTHS), mixed, config
     )
-    share = spores.energy[parents] / 2
+    part = config.child_least + (config.child_most - config.child_least) * jnp.clip(wish, 0, 1)
+    share = (spores.energy * part)[parents]
+    stamina = stamina_left(spores, config)  # that is split too, or a birth would fill it for nothing
     behind = spores.motion.position[parents] - config.birth_gap * direction(spores.motion.heading[parents])
 
     # ---- one that drifts in ----
@@ -259,11 +314,15 @@ def reproduce(
         parent=jnp.append(spores.id[parents], -1),
         generation=jnp.append(spores.generation[parents] + 1, 0),
         look=jnp.concatenate([spores.look[parents], jnp.zeros((1, 2))]),
-        flesh=jnp.append(spores.flesh[parents] / 2, 0.0),
+        flesh=jnp.append((spores.flesh * part)[parents], 0.0),
+        # a child moves with its parent at first, or a birth would destroy momentum
+        motion=new.motion._replace(velocity=jnp.concatenate([spores.motion.velocity[parents], jnp.zeros((1, 2))])),
     )
     new = new._replace(energy=new.energy.at[-1].set(config.start_energy * reserve(present_body(new, config), config)[-1]))
+    new = new._replace(tired=spent_share(jnp.append((stamina * part)[parents], jnp.inf), present_body(new, config), config))
     real = jnp.append(born, arrives)
-    new = new._replace(id=tally.next_id + jnp.cumsum(real) - 1)
+    ids = tally.next_id + jnp.cumsum(real) - 1
+    new = new._replace(id=ids, family=jnp.append(spores.family[parents], ids[-1]))
     # the one that drifts in takes the place after the last child
     slots = jnp.append(places[:BIRTHS], places[jnp.minimum(born.sum(), BIRTHS)])
     slots = jnp.where(real, slots, n)
@@ -271,9 +330,10 @@ def reproduce(
     pay = jnp.where(born, parents, n)
     spores = spores._replace(
         energy=spores.energy.at[pay].add(-share, mode="drop"),
-        flesh=spores.flesh.at[pay].multiply(0.5, mode="drop"),
+        flesh=spores.flesh.at[pay].multiply(1 - part[parents], mode="drop"),
         children=spores.children.at[pay].add(1, mode="drop"),
     )
+    spores = spores._replace(tired=spores.tired.at[pay].set(spent_share(stamina * (1 - part), present_body(spores, config), config)[parents], mode="drop"))
     spores = jax.tree.map(lambda old, fresh: old.at[slots].set(fresh, mode="drop"), spores, new)
     tally = tally._replace(
         next_id=tally.next_id + real.sum(),

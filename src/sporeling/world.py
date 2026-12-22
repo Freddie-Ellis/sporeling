@@ -6,15 +6,15 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
-from sporeling.body import MAX_RANGE, MAX_WIDTH, N_NERVES, N_PARTS, Body, Motion, direction, extent, half_axes, larder, mass, of_nerve, rim, sharpness, strain_of, swim, to_nerves
-from sporeling.brain import Mind, connections, decide
+from sporeling.body import MAX_RANGE, MAX_WIDTH, N_NERVES, N_PARTS, Body, Motion, direction, extent, half_axes, larder, mass, of_nerve, pose, rim, sharpness, sponge, strain_of, swim, to_nerves
+from sporeling.brain import ACTIONS, Mind, connections, decide
 from sporeling.config import WorldConfig
-from sporeling.contact import find_near, hold_on, push_apart, trade_energy
-from sporeling.display import change_look
+from sporeling.contact import against, bite_and_stab, find_near, hold_on, limbs_apart, push_apart
+from sporeling.display import change_look, shown_hue
 from sporeling.genes import Genes, digestion, mutate, random_genes
-from sporeling.grid import carry, deposit, sample
+from sporeling.grid import add_at, carry, deposit, sample
 from sporeling.lbm import collide, equilibrium, moments, stream
-from sporeling.life import HALL, Founders, Hall, Spores, Tally, die, full_grown, growth, present_body, region_of, reproduce, reserve, settle, toughness
+from sporeling.life import HALL, Founders, Hall, Spores, Tally, die, full_grown, growth, lose_limbs, present_body, region_of, reproduce, reserve, settle, spent_share, stamina_left, stamina_room, toughness
 from sporeling.senses import Tables, feel, look_out, tables
 
 DRIFT_STEPS: int = 2  # solver steps between movements of food and smells, which change slowly
@@ -26,12 +26,15 @@ class World(NamedTuple):
 
     f: jax.Array  # water, as lattice-Boltzmann distributions
     food: jax.Array
-    store: jax.Array  # food put down by spores: it stays where it is put
+    dark_food: jax.Array  # a second food, which grows from waste in deep, dark water
+    waste: jax.Array  # dissolved matter left when food is eaten
     nutrients: jax.Array  # dissolved matter that food grows from
+    built: jax.Array  # body matter laid down by spores: it stays where it is put, slows water and stops spores
     carcass: jax.Array  # remains of dead spores
     fat: jax.Array  # energy in those remains, on top of what the matter itself gives
     smell: jax.Array  # given off by food
-    rot: jax.Array  # smell given off by carcasses
+    dark_smell: jax.Array  # the same for dark food
+    rot: jax.Array  # smell given off by carcasses, wounds and resting spores
     scent: jax.Array  # released by spores
     suns: jax.Array  # (regions * suns, 3) place and direction of each sunlit spot, region by region
     light: jax.Array  # where food grows, 0 to 1
@@ -173,8 +176,11 @@ def create(key: jax.Array, config: WorldConfig, founders: Founders | None = None
         nutrients=jnp.full_like(food, jnp.maximum(nutrients, 0.0)),
         carcass=jnp.zeros_like(food),
         fat=jnp.zeros_like(food),
-        store=jnp.zeros_like(food),
+        dark_food=jnp.zeros_like(food),
+        waste=jnp.zeros_like(food),
+        built=jnp.zeros_like(food),
         smell=food,
+        dark_smell=jnp.zeros_like(food),
         rot=jnp.zeros_like(food),
         scent=jnp.zeros((config.ny, config.nx)),
         suns=places,
@@ -189,6 +195,7 @@ def create(key: jax.Array, config: WorldConfig, founders: Founders | None = None
         hall=Hall(
             jnp.full((regions, HALL), -1.0),
             jax.tree.map(lambda gene: jnp.resize(gene, (regions, HALL, *gene.shape[1:])), spores.genes),
+            jnp.zeros((regions, HALL), dtype=jnp.int32),
         ),
         key=keys[6],
         time=none,
@@ -201,9 +208,14 @@ def vorticity(ux: jax.Array, uy: jax.Array) -> jax.Array:
     return (jnp.roll(uy, -1, 1) - jnp.roll(uy, 1, 1) - jnp.roll(ux, -1, 0) + jnp.roll(ux, 1, 0)) / 2
 
 
-def _fullness(load: jax.Array, body: Body, config: WorldConfig) -> jax.Array:
-    """How much of what it could carry each spore is carrying, 0 to 1."""
-    return jnp.clip(load.sum(axis=1) / jnp.maximum(config.load_size * mass(body), 1e-9), 0, 1)
+def solidity(built: jax.Array, config: WorldConfig) -> jax.Array:
+    """How solid built matter makes each cell, 0 to 1: it slows water, pushes trunks out and blocks sight."""
+    return built / (built + config.built_half)
+
+
+def summer(time: jax.Array, config: WorldConfig) -> jax.Array:
+    """Light of the season, 1 in midsummer, when every world begins."""
+    return 1 - config.season * (1 - jnp.cos(2 * jnp.pi * (time % config.year) / config.year)) / 2
 
 
 def sense(world: World, config: WorldConfig) -> jax.Array:
@@ -218,17 +230,24 @@ def sense(world: World, config: WorldConfig) -> jax.Array:
         spores.touch,
         spores.sights,
         rho / 3,
-        (world.smell, world.rot, world.scent),
-        (world.food + world.store, world.carcass),
+        (world.smell, world.dark_smell, world.rot, world.scent),
+        (world.food, world.dark_food, world.carcass),
+        world.light,
         spores.wound / toughness(body, config),
-        (spores.energy / full, spores.tired, spores.muscle, growth(spores, config), _fullness(spores.load, body, config)),
+        (spores.energy / full, spores.tired, spores.muscle, growth(spores, config)),
+        shown_hue(spores.genes.hue, spores.look),
         config,
     )
 
 
 def sorted_senses(world: World, felt: jax.Array, config: WorldConfig) -> Tables:
     """What `sense` gives, as the lists a brain takes in."""
-    return tables(felt, present_body(world.spores, config), world.spores.motion, config)
+    return tables(felt, present_body(world.spores, config), world.spores.motion, touching(world.spores), config)
+
+
+def touching(spores: Spores) -> jax.Array:
+    """Which parts have their tip against something, 0 or 1."""
+    return (spores.tip_on >= 0).astype(jnp.float32)
 
 
 def _rocks(key: jax.Array, config: WorldConfig) -> tuple[jax.Array, jax.Array]:
@@ -300,92 +319,107 @@ def _against_rock(body: Body, motion: Motion, solid: jax.Array, way_out: jax.Arr
     return inside.mean(axis=1), out
 
 
-def _move_and_flow(world: World, action: jax.Array, config: WorldConfig) -> tuple[World, jax.Array, jax.Array]:
-    """Advance water, food, scent and spores by one decision's worth of solver steps; also the work limbs and jets did."""
-    effort, release = action[:, :N_NERVES], jnp.maximum(action[:, N_NERVES], 0)
+def _asked(action: jax.Array, name: str) -> jax.Array:
+    """What every spore wants of one of `ACTIONS`, -1 to 1."""
+    return action[:, ACTIONS.index(name)]
+
+
+def _against_built(body: Body, motion: Motion, solid: jax.Array) -> jax.Array:
+    """The way out of built matter for every trunk, longer the more of its edge is in it."""
+    offset, facing, share = rim(body, motion)
+    return -((sample(solid, motion.position[:, None] + offset) * share)[..., None] * facing).sum(axis=1)
+
+
+def _move_and_flow(world: World, action: jax.Array, pace: jax.Array, grip: jax.Array, config: WorldConfig) -> tuple[World, jax.Array, jax.Array, jax.Array]:
+    """Advance water, food, smells and spores by one decision's worth of solver steps.
+
+    `pace` is of each spore's life, 0 to 1, and `grip` how firmly each part sticks to what it touches, (n, N_PARTS). Also returns
+    the work limbs and jets did, and how fast water passed each part and the trunk on average.
+    """
+    effort = action[:, :N_NERVES]
     phase = world.stirring_phase + config.current_change * config.steps_per_decision * jnp.array([1.0, -0.7, 0.5, -1.3])
     _, stirring = _stirring(config, phase, world.flow)
     omega = 1 / (3 * config.viscosity + 0.5)
     spores, solid = world.spores, world.solid
     near = find_near(spores.motion.position, spores.alive, config)
     body = present_body(spores, config)
-    stone = solid.astype(jnp.float32)
-    strength = (1 + config.muscle_gain * spores.muscle) * (1 - config.tired_loss * spores.tired)
+    stone, thick = solid.astype(jnp.float32), solidity(world.built, config)
+    strength = (1 + config.muscle_gain * spores.muscle) * (1 - config.tired_loss * spores.tired**3)  # full strength until stamina runs low
     hurt = jnp.clip(spores.wound / (config.lethal_wound * toughness(body, config)), 0, 1)
-    strength *= 1 - config.wound_slow * hurt
-    blood = DRIFT_STEPS * config.smell_fade * config.blood_smell * spores.wound * spores.alive
-    grab = jnp.maximum(action[:, N_NERVES + 5], 0)
-    held = spores.touch.mouth_on
-    bite = jnp.maximum(action[:, N_NERVES + 1], 0)
-    hold = jnp.maximum(grab, jnp.minimum(config.bite_hold * body.jaw * bite, 1.0))  # teeth hold on to what they bite
-    grip = hold * (spores.touch.at_mouth & spores.alive[held])
+    strength *= (1 - config.wound_slow * hurt) * pace
+    # wounds bleed, and a resting body gives itself away: both smell of flesh, as carcasses do
+    flesh_smell = config.blood_smell * spores.wound + config.rest_smell * spores.flesh * ~spores.awake
+    flesh_smell *= DRIFT_STEPS * config.smell_fade * spores.alive
+    given = [DRIFT_STEPS * jnp.maximum(_asked(action, name), 0) for name in ("Fake food", "Fake dark food", "Fake flesh", "Scent")]
+    given = [*(config.fake_smell * amount for amount in given[:3]), config.scent_release * given[3]]
+    given[2] += flesh_smell
+    limbs = pose(body, spores.motion, config)
+    cling = (grip * (spores.tip_on == config.n_spores)).max(axis=1)
 
-    laden = _fullness(spores.load, body, config)
+    type Fields = tuple[jax.Array, ...]
 
-    type Moving = tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array, jax.Array, jax.Array, jax.Array, Motion, jax.Array, jax.Array]
-
-    def drift(
-        food: jax.Array, nutrients: jax.Array, carcass: jax.Array, fat: jax.Array, smell: jax.Array, rot: jax.Array, scent: jax.Array,
-        ux: jax.Array, uy: jax.Array, place: jax.Array,
-    ) -> tuple[jax.Array, ...]:  # fmt: skip
+    def drift(fields: Fields, ux: jax.Array, uy: jax.Array, place: jax.Array) -> Fields:
         """Move everything dissolved in the water, and let food grow and rot, for DRIFT_STEPS solver steps at once."""
+        food, dark_food, waste, nutrients, carcass, fat, smell, dark_smell, rot, scent = fields
         ux, uy = (jnp.clip(DRIFT_STEPS * part, -0.15, 0.15) for part in (ux, uy))  # keeps `carry` within its limit
         moved = lambda field, spread: carry(field, ux, uy, DRIFT_STEPS * spread, solid)  # noqa: E731
-        food, nutrients = moved(food, config.food_spread), moved(nutrients, config.nutrient_spread)
-        grown = config.food_growth * world.light * nutrients * jnp.maximum(1 - food, 0) - config.food_decay * food
-        food, nutrients = food + DRIFT_STEPS * grown, nutrients - DRIFT_STEPS * grown
+        food, dark_food = moved(food, config.food_spread), moved(dark_food, config.food_spread)
+        nutrients, waste = moved(nutrients, config.nutrient_spread), moved(waste, config.nutrient_spread)
+        dark = 1 - world.light
+        grown = config.food_growth * world.light * nutrients * jnp.maximum(1 - food, 0)
+        lost = (config.food_decay + config.food_drift_decay * dark) * food
+        deep = jnp.clip((world.depth - config.dark_depth) / (1 - config.dark_depth), 0, 1)  # the dark twin of a sunlit spot
+        turned = config.dark_growth * dark * deep * waste * jnp.maximum(1 - dark_food, 0)
+        faded = (config.food_decay + config.food_drift_decay * (1 - dark * deep)) * dark_food
+        aged = config.waste_decay * waste
         fat = fat * (1 - DRIFT_STEPS * config.carcass_decay)  # the dead sink and lie where they fell
-        rotted = DRIFT_STEPS * config.carcass_decay * carcass
+        rotted = config.carcass_decay * carcass
         fade = DRIFT_STEPS * config.smell_fade
-        smell, rot = moved(smell, config.smell_spread), moved(rot, config.smell_spread)
-        scent = moved(scent, config.scent_spread) * (1 - DRIFT_STEPS * config.scent_fade)
-        return (
-            food,
-            nutrients + rotted,
-            carcass - rotted,
-            fat,
-            smell + fade * (food + config.store_smell * world.store - smell),
-            rot + fade * (config.carcass_smell * (carcass - rotted) - rot) + deposit(blood, place, config.ny, config.nx),
-            scent + deposit(DRIFT_STEPS * config.scent_release * release, place, config.ny, config.nx),
-        )
+        food, dark_food, carcass = food + DRIFT_STEPS * (grown - lost), dark_food + DRIFT_STEPS * (turned - faded), carcass - DRIFT_STEPS * rotted
+        sources = (food, dark_food, config.carcass_smell * carcass)
+        smells = [
+            moved(smell, config.smell_spread) + fade * (source - smell) + deposit(amount, place, config.ny, config.nx)
+            for smell, source, amount in zip((smell, dark_smell, rot), sources, given[:3], strict=True)
+        ]
+        scent = moved(scent, config.scent_spread) * (1 - DRIFT_STEPS * config.scent_fade) + deposit(given[3], place, config.ny, config.nx)
+        nutrients += DRIFT_STEPS * (lost + faded + aged + rotted - grown)
+        return food, dark_food, waste - DRIFT_STEPS * (turned + aged), nutrients, carcass, fat, *smells, scent
+
+    type Moving = tuple[jax.Array, Fields, Motion, jax.Array, jax.Array, jax.Array]
 
     def one(number: int, state: Moving) -> Moving:
-        f, food, nutrients, carcass, fat, smell, rot, scent, motion, work, jets = state
+        f, fields, motion, work, jets, passing = state
         streamed = stream(f, solid)
         _, ux, uy = moments(streamed)
         contact = push_apart(body, motion.position, motion.heading, near, config)
-        contact += hold_on(body, motion.position, motion.heading, held, grip, config)
-        pressed, out = _against_rock(body, motion, stone, world.way_out)
-        contact += config.rock_push * out - (0.3 * mass(body) * grab * (pressed > 0))[:, None] * motion.velocity  # clinging
-        motion, push, done, squirted = swim(body, spores.alive, motion, effort, action[:, N_NERVES + 7], ux, uy, contact, strength, config, laden)
-        food, nutrients, carcass, fat, smell, rot, scent = jax.lax.cond(
-            number % DRIFT_STEPS == 0,
-            drift,
-            lambda *kept: kept[:7],
-            food, nutrients, carcass, fat, smell, rot, scent, ux, uy, motion.position,
-        )  # fmt: skip
-        f = jnp.where(solid, f, collide(streamed, omega, stirring + push))
-        return f, food, nutrients, carcass, fat, smell, rot, scent, motion, work + done, jets + squirted
+        if config.stick_strength > 0:
+            contact += hold_on(body, motion.position, motion.heading, limbs.tip, spores.tip_on, grip, config)
+            contact -= (0.3 * mass(body) * cling)[:, None] * motion.velocity
+        if config.limb_push > 0:
+            contact += limbs_apart(body, motion.position, motion.heading, limbs, near, config)
+        _, out = _against_rock(body, motion, stone, world.way_out)
+        contact += config.rock_push * out
+        force = stirring
+        if config.build_rate > 0:
+            contact += config.rock_push * _against_built(body, motion, thick)
+            force = force - config.built_drag * thick * jnp.stack([ux, uy])
+        motion, push, done, squirted, passed = swim(body, spores.alive, motion, effort, _asked(action, "Steer"), ux, uy, contact, strength, config)
+        fields = jax.lax.cond(number % DRIFT_STEPS == 0, drift, lambda kept, *_: kept, fields, ux, uy, motion.position)
+        f = jnp.where(solid, f, collide(streamed, omega, force + push))
+        return f, fields, motion, work + done, jets + squirted, passing + passed
 
-    start = (
-        world.f, world.food, world.nutrients, world.carcass, world.fat, world.smell, world.rot, world.scent, spores.motion,
-        jnp.zeros(config.n_spores), jnp.zeros(config.n_spores),
-    )  # fmt: skip
-    f, food, nutrients, carcass, fat, smell, rot, scent, motion, work, jets = jax.lax.fori_loop(0, config.steps_per_decision, one, start)
+    names = ("food", "dark_food", "waste", "nutrients", "carcass", "fat", "smell", "dark_smell", "rot", "scent")
+    none = jnp.zeros(config.n_spores)
+    start = (world.f, tuple(getattr(world, name) for name in names), spores.motion, none, none, jnp.zeros((config.n_spores, N_PARTS + 1)))
+    f, fields, motion, work, jets, passing = jax.lax.fori_loop(0, config.steps_per_decision, one, start)
     moved = world._replace(
         f=f,
-        food=food,
-        nutrients=nutrients,
-        carcass=carcass,
-        fat=fat,
-        smell=smell,
-        rot=rot,
-        scent=scent,
+        **dict(zip(names, fields, strict=True)),
         stirring_phase=phase,
         spores=world.spores._replace(motion=motion),
         time=world.time + config.steps_per_decision,
     )
-    return moved, work, jets
+    return moved, work, jets, passing / config.steps_per_decision
 
 
 def _squirting(body: Body, tank: jax.Array, action: jax.Array, config: WorldConfig) -> jax.Array:
@@ -394,75 +428,126 @@ def _squirting(body: Body, tank: jax.Array, action: jax.Array, config: WorldConf
     return of_nerve(asked, body) & (body.jet * body.size > 0.1)
 
 
-def _graze(field: jax.Array, world: World, rate: jax.Array | float, config: WorldConfig, by_mouth: bool = False) -> tuple[jax.Array, jax.Array]:
-    """What is left of a field after every spore ate from it, and how much each got.
+def _take(field: jax.Array, points: jax.Array, reach: jax.Array, config: WorldConfig) -> tuple[jax.Array, jax.Array]:
+    """What is left of a field after every spore ate at its points, (n, k, 2), and how much each got.
 
-    A spore takes a share (`rate`, per step) of what lies under its body, so a wider one clears a wider path. Where several want more than
-    there is, all get the same share. Eating `by_mouth` clears the same area round the mouth instead of under the body.
+    `reach` is how much it takes at each point per unit of food there, (n, k). Where several want more than there is, all get the
+    same share.
     """
-    body, motion = present_body(world.spores, config), world.spores.motion
-    turn = jnp.broadcast_to(2 * jnp.pi * jnp.arange(6) / 6, (config.n_spores, 6))
-    around = 0.67 * extent(body, turn)[..., None] * direction(motion.heading[:, None] + turn)
-    middle = motion.position + by_mouth * half_axes(body)[0][:, None] * direction(motion.heading)
-    points = middle[:, None] + jnp.concatenate([jnp.zeros_like(around[:, :1]), around], axis=1)
-    each = jnp.broadcast_to(rate, (config.n_spores,))[:, None]
-    area = (jnp.pi * body.radius**2 / points.shape[1] * world.spores.alive)[:, None]
-    bite = each * config.steps_per_decision * area * sample(field, points)
+    bite = reach * sample(field, points)
     wanted = deposit(bite, points, config.ny, config.nx)
     share = jnp.minimum(1.0, field / jnp.maximum(wanted, 1e-12))
     return field - wanted * share, (bite * sample(share, points)).sum(axis=1)
 
 
-def _eat(world: World, wish: jax.Array, config: WorldConfig) -> tuple[World, jax.Array, jax.Array, jax.Array, jax.Array]:
-    """Food and carcass each spore ate, the energy the dead had left in that carcass, and the body it built.
+def _spread_out(body: Body, motion: Motion, middle: jax.Array) -> tuple[jax.Array, jax.Array]:
+    """Seven points that stand for an area as wide as the trunk round `middle`, and the area each stands for."""
+    turn = jnp.broadcast_to(2 * jnp.pi * jnp.arange(6) / 6, (middle.shape[0], 6))
+    around = 0.67 * extent(body, turn)[..., None] * direction(motion.heading[:, None] + turn)
+    points = middle[:, None] + jnp.concatenate([jnp.zeros_like(around[:, :1]), around], axis=1)
+    return points, jnp.broadcast_to((mass(body) / points.shape[1])[:, None], points.shape[:2])
 
-    A share of all it eats builds the body, a small one of plants and more of a carcass, until it is full-grown. All other matter goes straight back to the water
-    as nutrients. Building costs more energy than a carcass gives, or eating the dead could feed a population without light.
 
-    `wish` is in [-1, 1]. Above 0 a spore loads that share of what it takes in instead of eating it, while there is room.
-    Below 0 it lets its load go behind it. Food put down stays where it is, keeps, and smells faint, so it can be hidden; it
-    can be eaten later, by the spore that put it there or by any other.
-    The energy the dead had left is always eaten on the spot.
+def skin(world: World, passing: jax.Array, config: WorldConfig) -> tuple[jax.Array, jax.Array]:
+    """Where each spore takes in food from the water, (n, k, 2), and the area at work at each place.
+
+    Food comes to skin with the water that passes it, and a trickle by itself. A trunk takes in food where armour does not cover it,
+    and limbs with their soaking tissue. `passing` is how fast water passes each part and, last, the trunk.
     """
-    spores = world.spores
-    body, motion = present_body(spores, config), spores.motion
-    full = reserve(body, config)
-    # a full spore leaves the rest of a carcass for later, and one with a gut for plants hardly touches it
-    appetite = jnp.clip(10 * (1 - spores.energy / full), 0, 1) * digestion(spores.genes.gut, config)[1]
-    food, plants = _graze(world.food, world, config.bite, config)
-    carcass, meat = _graze(world.carcass, world, config.carcass_bite * appetite, config, by_mouth=True)
-    fat, rich = _graze(world.fat, world, config.carcass_bite * appetite, config, by_mouth=True)
-    store, stored = _graze(world.store, world, config.bite, config)
-    plants = plants + stored
-    taken = jnp.stack([plants, meat], axis=1)
-    room = jnp.maximum(config.load_size * mass(body) - spores.load.sum(axis=1), 0)
-    loaded = taken * jnp.maximum(wish, 0)[:, None]
-    loaded *= jnp.minimum(1.0, room / jnp.maximum(loaded.sum(axis=1), 1e-12))[:, None]
-    dropped = spores.load * (jnp.maximum(-wish, 0) * config.drop_rate * config.steps_per_decision)[:, None]
-    behind = motion.position - (half_axes(body)[0] + 0.5)[:, None] * direction(motion.heading)
-    eaten, scavenged = (taken - loaded).T
+    body, motion = present_body(world.spores, config), world.spores.motion
+    fed = config.trickle + (1 - config.trickle) * passing / (passing + config.flow_half)
+    points, area = _spread_out(body, motion, motion.position)
+    area = area * ((1 - body.armour) * fed[:, -1])[:, None]
+    nets = config.soak_gain * sponge(body) * fed[:, :-1]
+    middles = motion.position[:, None] + pose(body, motion, config).middle
+    return jnp.concatenate([points, middles], axis=1), jnp.concatenate([area, nets], axis=1) * world.spores.alive[:, None]
 
-    built = jnp.minimum(
-        config.growth_share * eaten + config.meat_growth * scavenged, jnp.maximum(full_grown(spores, config) - spores.flesh, 0)
-    )
-    returned = deposit(eaten + scavenged - built, motion.position, config.ny, config.nx)
-    dissolved = (1 - (1 - config.store_decay) ** config.steps_per_decision) * store
+
+class Meal(NamedTuple):
+    """What each spore ate in one decision, in matter unless it says otherwise."""
+
+    light: jax.Array
+    dark: jax.Array
+    flesh: jax.Array  # carcass
+    built: jax.Array
+    rich: jax.Array  # energy the dead had left
+    grown: jax.Array  # body built from all of it
+
+
+def _eat(world: World, passing: jax.Array, pace: jax.Array, config: WorldConfig) -> tuple[World, Meal]:
+    """Let every spore eat, for one decision: food at its skin, see `skin`, and carcasses and built matter at its mouth.
+
+    A share of all it eats builds the body, a small one of food and more of flesh, until it is full-grown. The rest goes straight back
+    to the water: what is left of light food partly as waste, which dark food grows from, and all else as nutrients. Building costs more
+    energy than a carcass gives, or eating the dead could feed a population without light.
+    """
+    spores, steps = world.spores, config.steps_per_decision
+    body, motion = present_body(spores, config), spores.motion
+    places, area = skin(world, passing, config)
+    reach = config.bite * steps * pace[:, None] * area
+    food, light = _take(world.food, places, reach, config)
+    dark_food, dark = _take(world.dark_food, places, reach, config)
+
+    # a full spore leaves the rest of a carcass for later, and one with a gut for plants hardly touches it
+    appetite = jnp.clip(10 * (1 - spores.energy / reserve(body, config)), 0, 1) * digestion(spores.genes.gut, config)[:, 2] * pace
+    lips = motion.position + half_axes(body)[0][:, None] * direction(motion.heading)
+    around, area = _spread_out(body, motion, lips)
+    gulp = config.carcass_bite * steps * (appetite * spores.alive)[:, None] * area
+    carcass, flesh = _take(world.carcass, around, gulp, config)
+    fat, rich = _take(world.fat, around, gulp, config)
+    built, crumbs = _take(world.built, around, gulp, config)
+
+    room = jnp.maximum(full_grown(spores, config) - spores.flesh, 0)
+    grown = jnp.minimum(config.growth_share * (light + dark) + config.meat_growth * (flesh + crumbs), room)
+    eaten = light + dark + flesh + crumbs
+    wasted = config.useful_waste * (light - grown * light / jnp.maximum(eaten, 1e-12))
+    dissolved = (1 - (1 - config.built_decay) ** steps) * built
     world = world._replace(
         food=food,
-        store=store - dissolved + deposit(dropped[:, 0], behind, config.ny, config.nx),
-        carcass=carcass + deposit(dropped[:, 1], behind, config.ny, config.nx),
+        dark_food=dark_food,
+        carcass=carcass,
         fat=fat,
-        nutrients=world.nutrients + returned + dissolved,
-        spores=spores._replace(flesh=spores.flesh + built, load=spores.load + loaded - dropped),
+        built=built - dissolved,
+        waste=world.waste + deposit(wasted, motion.position, config.ny, config.nx),
+        nutrients=world.nutrients + deposit(eaten - grown - wasted, motion.position, config.ny, config.nx) + dissolved,
+        spores=spores._replace(flesh=spores.flesh + grown),
     )
-    return world, eaten, scavenged, rich, built
+    return world, Meal(light, dark, flesh, crumbs, rich, grown)
+
+
+def _build(world: World, wish: jax.Array, config: WorldConfig) -> World:
+    """Lay down matter of the body behind it, as hard stuff. The energy it took to grow that matter is spent."""
+    spores = world.spores
+    body, motion = present_body(spores, config), spores.motion
+    spare = jnp.maximum(spores.flesh - config.build_least * full_grown(spores, config), 0) * spores.awake
+    laid = jnp.minimum(config.build_rate * config.steps_per_decision * jnp.maximum(wish, 0) * spores.flesh, spare)
+    behind = motion.position - (half_axes(body)[0] + 0.5)[:, None] * direction(motion.heading)
+    return world._replace(built=world.built + deposit(laid, behind, config.ny, config.nx), spores=spores._replace(flesh=spores.flesh - laid))
+
+
+def _hold(world: World, wish: jax.Array, config: WorldConfig) -> jax.Array:
+    """How firmly each part sticks to what its tip touches, (n, N_PARTS). A spore has at most one full grip to share out."""
+    spores = world.spores
+    body = present_body(spores, config)
+    grip = (config.stick_strength > 0) * jnp.minimum(3 * body.glue, 1) * (body.size > 0) * jnp.maximum(wish, 0)[:, None] * (spores.tip_on >= 0)
+    return grip / jnp.maximum(grip.sum(axis=1, keepdims=True), 1)
+
+
+def _partners(spores: Spores, sticky: jax.Array, config: WorldConfig) -> jax.Array:
+    """The place of a spore each is stuck to by glue, its own or the other's, or its own place."""
+    n, own = config.n_spores, jnp.arange(config.n_spores)
+    stuck = sticky & (spores.tip_on >= 0) & (spores.tip_on < n)
+    holds = jnp.where(stuck, spores.tip_on, -1).max(axis=1)
+    held_by = jnp.full(n, -1).at[jnp.where(stuck, spores.tip_on, n)].max(jnp.broadcast_to(own[:, None], stuck.shape), mode="drop")
+    found = jnp.where(holds >= 0, holds, held_by)
+    return jnp.where((found >= 0) & spores.alive[found], found, own)
 
 
 def advance(world: World, config: WorldConfig) -> World:
     """One decision: every awake spore senses, learns and acts, then the world moves on."""
     key, action_key, birth_key, sun_key = jax.random.split(world.key, 4)
     suns = _wander(sun_key, world.suns, config)
-    world = world._replace(suns=suns, light=_light(suns, world.depth, config) * ~world.solid)
+    world = world._replace(suns=suns, light=_light(suns, world.depth, config) * ~world.solid * summer(world.time, config))
     spores, genes = world.spores, world.spores.genes
     minds, action = jax.vmap(decide, in_axes=(0, 0, 0, 0, 0, 0, 0, 0, None))(
         spores.mind,
@@ -484,74 +569,101 @@ def advance(world: World, config: WorldConfig) -> World:
     action = jnp.concatenate([to_nerves(action[:, :N_PARTS], spores.body), action[:, N_PARTS:]], axis=1)
     action = action * spores.awake[:, None]
 
-    world, work, jets = _move_and_flow(world._replace(key=key), action, config)
-    world, eaten, scavenged, rich, built = _eat(world, action[:, N_NERVES + 6], config)
-    body, solid = present_body(world.spores, config), world.solid.astype(jnp.float32)
-    mouth = action[:, N_NERVES + 1]
-    near = find_near(world.spores.motion.position, spores.alive, config)
-    traded, touch = trade_energy(body, world.spores.motion, spores.energy, spores.awake, mouth, near, config)
+    pace = jnp.where(spores.awake, 1 - (1 - config.slowest) * jnp.maximum(_asked(action, "Slow"), 0), config.slowest)
 
-    pressed, out = _against_rock(body, world.spores.motion, solid, world.way_out)
-    heading = world.spores.motion.heading
+    store = stamina_left(world.spores, config)
+    grip = _hold(world, _asked(action, "Stick"), config)
+    held = add_at((config.n_spores + 1,), jnp.where(spores.tip_on < 0, config.n_spores, spores.tip_on), grip)[:-1]
+    world, work, jets, passing = _move_and_flow(world._replace(key=key), action, pace, grip, config)
+    world, meal = _eat(world, passing, pace, config)
+    eaten, scavenged, rich, built = meal.light + meal.dark, meal.flesh, meal.rich, meal.grown
+    if config.build_rate > 0:
+        world = _build(world, _asked(action, "Build"), config)
+    body, solid, thick = present_body(world.spores, config), world.solid.astype(jnp.float32), solidity(world.built, config)
+    bite = jnp.maximum(_asked(action, "Bite"), 0) * pace
+    motion = world.spores.motion
+    near = find_near(motion.position, spores.alive, config)
+    touch, limbs_torn = bite_and_stab(body, motion, spores.awake, bite, near, config)
+    if config.sever > 0:
+        spores, stumps = lose_limbs(world.spores, limbs_torn, config)
+        world = world._replace(spores=spores, carcass=world.carcass + deposit(stumps, motion.position, config.ny, config.nx))
+        body = present_body(spores, config)
+    spores = world.spores
+    sticky = (body.glue * jnp.maximum(_asked(action, "Stick"), 0)[:, None] > 0.02) & (config.stick_strength > 0)
+    tips = motion.position[:, None] + pose(body, motion, config).tip
+    in_solid = jnp.maximum(sample(solid, tips), sample(thick, tips)) > 0.5
+    tip_on = against(body, motion, tips, in_solid, near, spores.tip_on, sticky, spores.alive, config)
+
+    pressed, out = _against_rock(body, motion, solid, world.way_out)
+    heading = motion.heading
     rock = -jnp.stack([(out * direction(heading)).sum(axis=1), (out * direction(heading + jnp.pi / 2)).sum(axis=1)], axis=1)
-    touch = touch._replace(side=touch.side + rock)
-    look = change_look(spores.look, action[:, N_NERVES + 3 : N_NERVES + 5], spores.awake, config)
+    touch = touch._replace(side=touch.side + rock, held=held)
+    look = change_look(spores.look, jnp.stack([_asked(action, "Colour"), _asked(action, "Pattern")], axis=1), spores.awake, config)
+    choking = jnp.maximum(sample(world.scent, motion.position) - config.harm_at, 0) * (1 - genes.tolerance) * body.radius**2
+    touch = touch._replace(torn=touch.torn + config.harm * config.steps_per_decision * choking)
 
     strain = strain_of(body, action[:, :N_NERVES])
     area, full = body.radius**2, reserve(body, config)
     tissue = config.limb_muscle_upkeep * body.muscle + config.spike_upkeep * sharpness(body) + config.jet_upkeep * body.jet
+    tissue += config.soak_upkeep * body.soak + config.glue_upkeep * body.glue
     limbs = (body.size * (config.fin_upkeep + tissue) + config.fat_upkeep * larder(body)).sum(axis=1)
     upkeep = config.upkeep * area + limbs + config.jaw_upkeep * body.jaw
     upkeep += config.armour_upkeep * body.armour * area + config.muscle_upkeep * spores.muscle * area
     upkeep += config.nose_upkeep * body.nose.sum(axis=1)
     upkeep += config.eye_upkeep * (body.eye_range / MAX_RANGE * (0.3 + 0.7 * body.eye_width / MAX_WIDTH)).sum(axis=1)
-    upkeep += config.brain_cost * connections(genes.wiring)
+    upkeep += config.brain_cost * connections(genes.wiring) + config.tolerance_upkeep * genes.tolerance * area
     spent = (
-        upkeep * jnp.where(spores.awake, 1.0, config.rest_upkeep)
-        + config.scent_cost * jnp.maximum(action[:, N_NERVES], 0)
-        + config.bite_cost * jnp.maximum(mouth, 0)
-        + config.grab_cost * jnp.maximum(action[:, N_NERVES + 5], 0)
-        + config.carry_cost * world.spores.load.sum(axis=1) / (jnp.pi * max(config.load_size, 1e-9))
+        upkeep * pace  # a resting spore has the slowest pace there is
+        + config.scent_cost * sum(jnp.maximum(_asked(action, name), 0) for name in ("Scent", "Fake food", "Fake dark food", "Fake flesh"))
+        + config.bite_cost * bite
     )
     # a resting spore has nothing to heal with
-    healed = jnp.minimum(spores.wound * (1 - (1 - config.healing) ** config.steps_per_decision), spores.energy) * spores.awake
-    from_plants, _ = digestion(genes.gut, config)
+    healed = jnp.minimum(spores.wound * (1 - (1 - config.healing) ** config.steps_per_decision) * pace, spores.energy) * spores.awake
+    strokes = (config.work_cost + config.sprint_cost * strain**2) * work + config.work_cost * jets
+    gets = digestion(genes.gut, config)
     gained = (
-        from_plants * config.energy_per_food * eaten
+        gets[:, 0] * config.energy_per_food * meal.light
+        + gets[:, 1] * config.energy_per_dark * meal.dark
         + config.energy_per_carcass * scavenged
+        + config.energy_per_built * meal.built
         + rich
-        + traded
         - config.steps_per_decision * spent
-        - (config.work_cost + config.sprint_cost * strain**2) * work
-        - config.work_cost * jets
+        - strokes
         - config.look_cost * jnp.abs(look - spores.look).sum(axis=1)
         - healed
     )
     gained = gained * spores.alive
-    energy = jnp.clip(spores.energy + gained - config.growth_energy * built, 0, full)
+
+    # ---- stamina: strokes use it first, and it is filled from energy, so the two together change by `gained` less growth ----
+    steps = config.steps_per_decision
+    drawn = jnp.minimum(strokes, store)
+    energy = spores.energy + gained + drawn - config.growth_energy * built
+    drawn += jnp.clip(-energy, 0, store - drawn)  # without energy, staying alive uses up stamina as well
+    energy = jnp.maximum(spores.energy + gained + drawn - config.growth_energy * built, 0)
+    room = stamina_room(body, config)
+    rate = config.refill * pace * (1 + config.muscle_gain * spores.muscle) / (1 + config.armour_tiring * body.armour)
+    filled = jnp.minimum(jnp.minimum(steps * rate * room, room - store + drawn), energy) * spores.awake
+    store = store - drawn + filled
+    energy = jnp.minimum(energy - filled, full)
     wound = (spores.wound - healed + touch.torn) * spores.alive
 
-    # ---- strength and tiredness ----
-    steps = config.steps_per_decision
+    # ---- strength ----
     rate = jnp.where(strain > spores.muscle, config.muscle_train, config.muscle_fade)
     muscle = spores.muscle + steps * rate * (strain - spores.muscle)
-    over = jnp.maximum(strain - config.cruise - 0.2 * spores.muscle, 0)
-    tiring = config.tiring * (1 + config.armour_tiring * body.armour)
-    tired = spores.tired + steps * (tiring * over**2 - config.recovery * (1 - strain) * spores.tired)
 
     was_awake = spores.awake
-    awake = jnp.where(was_awake, energy > 0, energy >= config.wake_energy * full) & spores.alive
+    awake = jnp.where(was_awake, energy + store > 0, energy >= config.wake_energy * full) & spores.alive
     hurried = (config.mauling * touch.mauled / (max(config.bite_strength, 1e-12) * area)).astype(jnp.int32)
-    attacking = (touch.mouthful > 0) | (touch.mauling > 0) | (touch.stabbing > 0)
-    doing = (attacking, wound / toughness(body, config), _fullness(world.spores.load, body, config))
+    beating = strain * spores.awake * pace
     spores = world.spores._replace(
         wound=wound,
         muscle=jnp.clip(muscle, 0, 1),
-        tired=jnp.clip(tired, 0, 1),
+        tired=spent_share(store, body, config),
         touch=touch,
+        tip_on=tip_on,
         squirting=_squirting(body, spores.motion.tank, action, config),
         look=look,
-        sights=look_out(body, world.spores.motion, awake, genes.hue, look, doing, near, solid, config),
+        sights=look_out(body, motion, genes.hue, look, beating, near, solid, thick, config),
         energy=energy,
         awake=awake,
         age=spores.age + config.steps_per_decision,
@@ -561,18 +673,14 @@ def advance(world: World, config: WorldConfig) -> World:
         reward=config.reward_scale * gained,  # also when full, and not counting growth, which it does not choose
         mind=minds,
     )
-    mouthful = touch.mouthful
-    amounts = (eaten, scavenged, jnp.maximum(mouthful, 0), jnp.maximum(-mouthful, 0), touch.stabbing, rich)
+    amounts = (meal.light, scavenged, touch.mouthful, meal.dark, touch.stabbing, rich)
     tally = world.tally._replace(traded=world.tally.traded + jnp.stack([(part * spores.alive).sum() for part in amounts]))
     spores, tally, hall, left, fat = die(spores, tally, world.hall, config)
-    spilled = spores.load * ~spores.alive[:, None]
     place = spores.motion.position
-    carcass = world.carcass + deposit(left + spilled[:, 1], place, config.ny, config.nx)
+    carcass = world.carcass + deposit(left, place, config.ny, config.nx)
     fat = world.fat + deposit(fat, place, config.ny, config.nx)
-    food = world.food + deposit(spilled[:, 0], place, config.ny, config.nx)
-    spores = spores._replace(load=spores.load - spilled)
-    spores, tally = reproduce(birth_key, spores, tally, action[:, N_NERVES + 2], config)
-    return world._replace(food=food, carcass=carcass, fat=fat, spores=spores, tally=tally, hall=hall)
+    spores, tally = reproduce(birth_key, spores, tally, _asked(action, "Divide"), _partners(spores, sticky, config), config)
+    return world._replace(carcass=carcass, fat=fat, spores=spores, tally=tally, hall=hall)
 
 
 @partial(jax.jit, static_argnums=1)

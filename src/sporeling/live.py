@@ -2,7 +2,7 @@
 
 This is the same run as `python -m sporeling.fast`, with a window onto it. While a page is playing, the world runs at the
 speed the page asks for. When nobody is watching, or the page is paused, it runs as fast as it can. A round ends when its
-time is up or everything has died, and the longest-lived spores found the next one by themselves; the page follows.
+time is up or everything has died, and a mix of its spores and new ones found the next by themselves; the page follows.
 Only this computer can reach the page. Stop it with Ctrl+C.
 """
 
@@ -30,7 +30,7 @@ CACHE = Path(__file__).resolve().parents[2] / "runs" / "compiled"  # safe to del
 WORLD = WorldConfig()  # change the world here
 DECISIONS = 30_000  # most in one round
 SEED = 0
-USE_SURVIVORS = True  # carry on from the longest-lived spores of the last finished round, if there are any
+USE_SURVIVORS = True  # carry on from the last finished round, if there are any
 PORT = 8766
 BLOCK = 2  # cells averaged into one pixel, each way
 OPEN_BROWSER = True
@@ -61,6 +61,8 @@ class Window:
         # fixed colour scales, so colours keep their meaning while watching
         self.scales: dict[str, float] = {
             "food": 1.0,
+            "dark_food": 1.0,
+            "built": 1.0,
             "light": 1.0,
             "rot": 0.01 * config.carcass_smell,  # about twice what a fresh carcass smells like close by
             "flow_x": max(3 * config.current, 0.01),
@@ -123,7 +125,7 @@ class Window:
         arrays = {name: {"shape": [1, *value.shape], "scale": self.scales.get(name)} for name, value in frame.items()}
         arrays["brains"] = {"shape": [1, self.config.n_spores, *INFLUENCES], "scale": None}
         origin = (
-            "founded by the longest-lived spores of the world before it"
+            "founded by a mix from the world before it: mutated offspring of its survivors and longest-lived, its most different spores, and new random ones"
             if self.founded
             else "started from unrelated spores with random bodies and brains"
         )

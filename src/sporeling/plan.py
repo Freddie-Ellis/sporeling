@@ -5,9 +5,9 @@ as a jointed limb, mirrored to the other side, and grown on the trunk or on the 
 branch. Genes that are never reached, for example because they grow on a limb that was lost, do nothing until a mutation
 connects them again. Mutation can copy a whole limb gene, and the copy is then free to become something else.
 
-No part has a name or a job. A piece has a length, a width and a tissue, a mixture of muscle, hard stuff and fat, and the laws of
+No part has a name or a job. A piece has a length, a width and a tissue, a mixture of muscle, hard stuff, fat, soaking skin and glue, and the laws of
 water and contact decide what that makes it good for: a wide muscular piece rows, a line of them ripples, a narrow hard one
-stabs, a wide hard one is a keel, a fat one is a larder.
+stabs, a wide hard one is a keel, a fat one is a larder, one that soaks up food is a net and a sticky one an anchor or a trap.
 """
 
 from typing import NamedTuple
@@ -25,7 +25,7 @@ N_LIMBS: int = 6  # limb genes; each can make many parts
 MAX_REPEAT: int = 4  # parts one limb gene makes in a row or in a chain, on each side
 START_NERVES: int = 2  # nerves in use at first: limbs that each get their own mostly pull against each other
 MIN_FIN_START: float = 0.5  # shortest limb of an unrelated spore
-TISSUES: tuple[str, ...] = ("Muscle", "Hard", "Fat", "Hollow")  # hollow pieces are jets, and only exist where `jets` is on
+TISSUES: tuple[str, ...] = ("Muscle", "Hard", "Fat", "Soak", "Glue", "Hollow")  # hollow pieces are jets, and only exist where `jets` is on
 
 
 class Limbs(NamedTuple):
@@ -83,7 +83,7 @@ def _random_limbs(key: jax.Array, shape: tuple[int, ...], config: WorldConfig) -
         mirror=uniform(0.4),
         at_end=uniform(),
         width=uniform() ** 0.35,
-        tissue=jax.random.uniform(next(keys), (*shape, len(TISSUES))) ** jnp.array([0.5, 3.0, 3.0, 2.0]) * _allowed(config),
+        tissue=jax.random.uniform(next(keys), (*shape, len(TISSUES))) ** jnp.array([0.5, 3.0, 3.0, 5.0, 5.0, 2.0]) * _allowed(config),
         lag=uniform(-1.5, 1.5),
         steer=0.5 * uniform(-1.0),
         nerves=jnp.stack([left, right], axis=-1).astype(jnp.int32),
@@ -92,7 +92,7 @@ def _random_limbs(key: jax.Array, shape: tuple[int, ...], config: WorldConfig) -
 
 def _allowed(config: WorldConfig) -> jax.Array:
     """1 for each tissue that can exist in this world."""
-    return jnp.array([1.0, 1.0, 1.0, float(config.jets)])
+    return jnp.array([1.0, 1.0, 1.0, 1.0, 1.0, float(config.jets)])
 
 
 def random_recipes(key: jax.Array, n: int, config: WorldConfig) -> Recipe:
@@ -115,6 +115,20 @@ def random_recipes(key: jax.Array, n: int, config: WorldConfig) -> Recipe:
     )
 
 
+class Piece(NamedTuple):
+    """One entry per place for a part in a body that is still growing."""
+
+    gene: jax.Array  # which limb gene it came from, -1 for none
+    number: jax.Array  # how many come before it in its row or chain
+    depth: jax.Array  # parts between it and the trunk
+    side: jax.Array  # 1 on the left, -1 on the right
+    left: jax.Array  # how much further the limb may still reach
+    parent: jax.Array  # the part it grows on, -1 for the trunk
+    place: jax.Array  # angle round the trunk
+    lean: jax.Array  # angle from the part it grows on
+    size: jax.Array
+
+
 def _grow_one(recipe: Recipe) -> Body:
     """The full-grown body of one recipe (without the leading axis).
 
@@ -130,67 +144,73 @@ def _grow_one(recipe: Recipe) -> Body:
     gene = jnp.broadcast_to(jnp.arange(N_LIMBS)[:, None, None], shape)
     in_row = (row < jnp.where(chained, 1, count)[:, None, None]) & ((side_of > 0) | (limbs.mirror > 0.5)[:, None, None])
 
-    made = {
-        "gene": jnp.full(places, -1), "number": jnp.zeros(places, int), "depth": jnp.zeros(places, int), "side": jnp.ones(places),
-        "left": jnp.full(places, MAX_REACH - recipe.radius * jnp.sqrt(recipe.length)), "parent": jnp.full(places, -1),
-        "place": jnp.zeros(places), "lean": jnp.zeros(places), "size": jnp.zeros(places),
-    }  # fmt: skip
-    def visit(state: tuple[dict[str, jax.Array], jax.Array], q: jax.Array) -> tuple[tuple[dict[str, jax.Array], jax.Array], None]:
+    def joined(joint: jax.Array | float, others: jax.Array) -> jax.Array:
+        """The next joint of a chain, and then all other candidates."""
+        return jnp.append(jnp.asarray(joint, others.dtype), jnp.broadcast_to(others, shape).reshape(-1))
+
+    def visit(state: tuple[Piece, jax.Array], q: jax.Array) -> tuple[tuple[Piece, jax.Array], None]:
         """Add everything that grows on the part in place q."""
         made, total = state
-        here = {name: values[q] for name, values in made.items()}
-        own = jnp.maximum(here["gene"], 0)
-        there = (q == 0) | (here["size"] > 0)
-        last = (q == 0) | ~chained[own] | (here["number"] + 1 >= count[own])
-        grows = there & (here["depth"] < MAX_DEPTH) & (limbs.onto == here["gene"]) & ((limbs.at_end <= 0.5) | last)
+        here = Piece(*(values[q] for values in made))
+        own = jnp.maximum(here.gene, 0)
+        there = (q == 0) | (here.size > 0)
+        last = (q == 0) | ~chained[own] | (here.number + 1 >= count[own])
+        grows = there & (here.depth < MAX_DEPTH) & (limbs.onto == here.gene) & ((limbs.at_end <= 0.5) | last)
         again = (limbs.onto == jnp.arange(N_LIMBS)) & (q > 0)  # a limb that grows on itself shrinks as it goes
-        number = row + jnp.where(again, here["number"] + 1, 0)[:, None, None]
-        side = here["side"] * side_of
+        number = row + jnp.where(again, here.number + 1, 0)[:, None, None]
+        side = here.side * side_of
         turn = limbs.step[:, None, None] * row
-        new = {
-            "gene": gene,
-            "number": number,
-            "side": jnp.broadcast_to(side, shape),
-            "place": side * (limbs.place[:, None, None] + turn) * (q == 0),
-            "lean": side * (limbs.lean[:, None, None] + turn * (q > 0)),
-            "size": limbs.size[:, None, None] * limbs.taper[:, None, None] ** number,
-        }
-        wanted = grows[:, None, None] & in_row
         # the next joint of a chain comes before anything that branches off it
-        goes_on = (q > 0) & there & chained[own] & (here["number"] + 1 < count[own]) & (here["depth"] < MAX_DEPTH)
-        joint = {
-            "gene": own, "number": here["number"] + 1, "side": here["side"], "place": 0.0, "lean": here["side"] * limbs.step[own],
-            "size": here["size"] * limbs.taper[own],
-        }  # fmt: skip
-        new = {name: jnp.append(jnp.asarray(joint[name], values.dtype), jnp.broadcast_to(values, shape).reshape(-1)) for name, values in new.items()}
-        wanted = jnp.append(goes_on, wanted.reshape(-1))
-        new["size"] = jnp.minimum(jnp.minimum(new["size"], MAX_FIN), here["left"])
-        wanted &= new["size"] > MIN_PART
-        new |= {"depth": jnp.full(wanted.shape, here["depth"] + 1), "left": here["left"] - new["size"], "parent": jnp.full(wanted.shape, q - 1)}
+        goes_on = (q > 0) & there & chained[own] & (here.number + 1 < count[own]) & (here.depth < MAX_DEPTH)
+        size = joined(here.size * limbs.taper[own], limbs.size[:, None, None] * limbs.taper[:, None, None] ** number)
+        size = jnp.minimum(jnp.minimum(size, MAX_FIN), here.left)
+        wanted = jnp.append(goes_on, (grows[:, None, None] & in_row).reshape(-1)) & (size > MIN_PART)
+        new = Piece(
+            gene=joined(own, gene),
+            number=joined(here.number + 1, number),
+            depth=jnp.full(wanted.shape, here.depth + 1),
+            side=joined(here.side, side),
+            left=here.left - size,
+            parent=jnp.full(wanted.shape, q - 1),
+            place=joined(0.0, side * (limbs.place[:, None, None] + turn) * (q == 0)),
+            lean=joined(here.side * limbs.step[own], side * (limbs.lean[:, None, None] + turn * (q > 0))),
+            size=size,
+        )
         slot = jnp.where(wanted, total + jnp.cumsum(wanted) - 1, places)
-        made = {name: values.at[slot].set(new[name].astype(values.dtype), mode="drop") for name, values in made.items()}
+        made = Piece(*(old.at[slot].set(added.astype(old.dtype), mode="drop") for old, added in zip(made, new, strict=True)))
         return (made, jnp.minimum(total + wanted.sum(), places)), None
 
-    (made, _), _ = jax.lax.scan(visit, (made, jnp.ones((), int)), jnp.arange(places))
-    parts = {name: values[1:] for name, values in made.items()}
-    own, there = jnp.maximum(parts["gene"], 0), parts["size"] > 0
-    tissue = limbs.tissue + jnp.array([1e-3, 0.0, 0.0, 0.0])  # a piece with genes for nothing else is muscle
+    trunk = Piece(
+        gene=jnp.full(places, -1),
+        number=jnp.zeros(places, int),
+        depth=jnp.zeros(places, int),
+        side=jnp.ones(places),
+        left=jnp.full(places, MAX_REACH - recipe.radius * jnp.sqrt(recipe.length)),
+        parent=jnp.full(places, -1),
+        place=jnp.zeros(places),
+        lean=jnp.zeros(places),
+        size=jnp.zeros(places),
+    )
+    (made, _), _ = jax.lax.scan(visit, (trunk, jnp.ones((), int)), jnp.arange(places))
+    parts = Piece(*(values[1:] for values in made))
+    own, there = jnp.maximum(parts.gene, 0), parts.size > 0
+    tissue = limbs.tissue + 1e-3 * (jnp.arange(len(TISSUES)) == 0)  # a piece with genes for nothing else is muscle
     share = tissue / tissue.sum(axis=-1, keepdims=True)
-    muscle, hard, fat, hollow = (share[own] * there[:, None]).T
+    muscle, hard, fat, soak, glue, hollow = (share[own] * there[:, None]).T
     width = limbs.width[own] * there
     # a nose on a limb sits on the furthest part it can find on its own side, or else on the other
-    same_side = parts["side"] == jnp.where(jnp.sin(recipe.sensor_place) < -1e-3, -1.0, 1.0)[:, None]
-    carries = there & (parts["gene"] == recipe.nose_on[:, None]) & (recipe.nose_on[:, None] >= 0)
+    same_side = parts.side == jnp.where(jnp.sin(recipe.sensor_place) < -1e-3, -1.0, 1.0)[:, None]
+    carries = there & (parts.gene == recipe.nose_on[:, None]) & (recipe.nose_on[:, None] >= 0)
     worth = carries * (1 + jnp.arange(N_PARTS) + N_PARTS * same_side)
     nose_on = jnp.where(carries.any(axis=1), jnp.argmax(worth, axis=1), -1)
     return Body(
         radius=recipe.radius, length=recipe.length, jaw=recipe.jaw, armour=recipe.armour,
         sensor_place=recipe.sensor_place, nose=recipe.nose, nose_on=nose_on.astype(jnp.int32),
         eye_place=recipe.eye_place, eye_width=recipe.eye_width, eye_range=recipe.eye_range,
-        parent=parts["parent"].astype(jnp.int32), place=parts["place"], lean=parts["lean"], size=parts["size"],
-        width=width, muscle=muscle, hard=hard, fat=fat, jet=hollow,
-        side=parts["side"], lag=parts["number"] * limbs.lag[own], steer=limbs.steer[own],
-        nerve=jnp.where(parts["side"] > 0, limbs.nerves[own, 0], limbs.nerves[own, 1]).astype(jnp.int32),
+        parent=parts.parent.astype(jnp.int32), place=parts.place, lean=parts.lean, size=parts.size,
+        width=width, muscle=muscle, hard=hard, fat=fat, soak=soak, glue=glue, jet=hollow,
+        side=parts.side, lag=parts.number * limbs.lag[own], steer=limbs.steer[own],
+        nerve=jnp.where(parts.side > 0, limbs.nerves[own, 0], limbs.nerves[own, 1]).astype(jnp.int32),
     )  # fmt: skip
 
 

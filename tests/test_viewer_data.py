@@ -75,7 +75,7 @@ def test_the_page_sets_the_pace_and_follows_into_the_next_world() -> None:
         page = urllib.request.urlopen(f"{base}/").read()
         assert b'"live": true' in page and b'"round": ' in page
         per_spore = sum(int(np.prod(extra)) for extra in TRACKS.values())
-        fields = 10 * (16 * 16) + 32 * 32
+        fields = 12 * (16 * 16) + 32 * 32
         mind = 4 + len(SENSES) + CORE + int(np.prod(INFLUENCES))
         everyone = 4 * (1 + per_spore * CONFIG.n_spores)
         names = list(TRACKS)
@@ -89,7 +89,8 @@ def test_the_page_sets_the_pace_and_follows_into_the_next_world() -> None:
             ids = np.frombuffer(frame, "<f4", count=CONFIG.n_spores, offset=fields + 4 + 4 * CONFIG.n_spores * before_id)
             assert whose == ids[3] and when == np.frombuffer(frame, "<f4", count=1, offset=fields)[0]
             # what a paused page asks for belongs to the frame it still shows, however far the world has run on
-            assert urllib.request.urlopen(f"{base}/mind?spore=3").read() == frame[fields + everyone :]
+            again = np.frombuffer(urllib.request.urlopen(f"{base}/mind?spore=3").read(), "<f4")
+            np.testing.assert_allclose(again, np.frombuffer(frame, "<f4", offset=fields + everyone), atol=1e-4)  # worked out twice, so rounding differs
             steps.setdefault(number, []).append(float(np.frombuffer(frame, "<f4", count=1, offset=fields)[0]))
         assert set(steps) == {"1", "2"} or set(steps) == {"2"}
         assert seen == [1]

@@ -45,6 +45,7 @@ class WorldConfig(BaseModel):
 
     # ---- swimming ----
     beat_rate: float = Field(default=0.14, ge=0, le=0.2)  # fin beat at full effort, radians of phase per step
+    beat_arm: float = Field(default=4.0, gt=0)  # cells: limbs whose pieces swing on a longer arm than this beat slower in proportion, so they sweep no faster
     fin_swing: float = Field(default=1.0, ge=0, le=1.5)  # how far the most mobile limb sweeps each way, radians
     fin_drag: float = Field(default=4.0, ge=0, le=10)  # drag coefficient of an open fin
     folded: float = Field(default=0.05, ge=0, le=1)  # drag of a folded fin compared with an open one
@@ -57,8 +58,6 @@ class WorldConfig(BaseModel):
     trunk_drag: float = Field(default=0.8, ge=0, le=10)  # drag on the width a trunk turns to the water, with speed squared
     armour_drag: float = Field(default=1.5, ge=0)  # extra drag of a trunk covered in armour, compared with a bare one
 
-    load_drag: float = Field(default=1.0, ge=0)  # extra drag of a trunk with a full load, compared with an empty one
-
     # ---- jets ----
     jets: bool = False  # whether hollow, squirting pieces can evolve
     squirt_at: float = Field(default=0.5, ge=0, lt=1)  # effort above which a jet squirts
@@ -68,16 +67,19 @@ class WorldConfig(BaseModel):
     jet_empty: float = Field(default=32.0, ge=1)  # steps a full jet lasts at full effort
     jet_refill: float = Field(default=400.0, ge=1)  # steps to fill an empty one
 
-    # ---- strength and tiredness ----
+    # ---- pace ----
+    slowest: float = Field(default=0.15, gt=0, le=1)  # pace of a spore that slows down as far as it can, or rests: of its upkeep, strokes, bites, healing, refill and eating
+
+    # ---- strength and stamina: a fast store that strokes use first, filled from the slow one, energy ----
     muscle_gain: float = Field(default=0.5, ge=0, le=1)  # how much faster fully trained fins beat
     muscle_train: float = Field(default=1.2e-4, ge=0)  # how fast muscle grows towards the effort a spore makes, per step
     muscle_fade: float = Field(default=6e-5, ge=0)  # how fast unused muscle is lost, per step
     muscle_upkeep: float = Field(default=6e-5, ge=0)  # per step, for full muscle on a trunk of radius 1
-    cruise: float = Field(default=0.4, ge=0, le=1)  # effort an untrained spore can keep up for ever; muscle adds up to 0.2
-    tiring: float = Field(default=9e-3, ge=0)  # tiredness per step, times the square of the effort above cruising
-    recovery: float = Field(default=7e-4, ge=0)  # share of its tiredness a still spore loses per step
-    tired_loss: float = Field(default=0.7, ge=0, le=1)  # share of its beat an exhausted spore loses; thrust falls with the square
-    armour_tiring: float = Field(default=2.0, ge=0)  # how much faster full armour tires: 2 is three times as fast at a cover of 1
+    stamina: float = Field(default=0.06, gt=0)  # energy the fast store of a trunk of radius 1 holds; grows with its area
+    muscle_stamina: float = Field(default=0.02, ge=0)  # the same on top, per unit of limb length, for one that is all muscle and as wide as can be
+    refill: float = Field(default=7e-4, ge=0, le=0.1)  # share of the fast store refilled from energy per step, whatever the spore is doing; trained muscle speeds it up as it does the beat
+    tired_loss: float = Field(default=0.7, ge=0, le=1)  # share of its beat a spore with no stamina loses; it loses little until the store runs low
+    armour_tiring: float = Field(default=2.0, ge=0)  # how much armour slows the refill: 2 is a third of the rate at a cover of 1
 
     # ---- sensing ----
     sense_reach: float = Field(default=0.6, ge=0)  # sensors sit this far outside the trunk
@@ -89,7 +91,7 @@ class WorldConfig(BaseModel):
     look_cost: float = Field(default=0.03, ge=0)  # energy for half a turn of the colour circle, or two patterns
 
     # ---- food and scent ----
-    matter: float = Field(default=0.12, gt=0, le=1)  # in food, nutrients, spores and carcasses, average per cell; never changes
+    matter: float = Field(default=0.18, gt=0, le=1)  # in foods, nutrients, waste, spores, built matter and carcasses, average per cell; never changes
     suns: int = Field(default=10, ge=1)  # sunlit spots in each region, which they never leave; food grows best there
     daylight: float = Field(default=0.0, ge=0, le=1)  # light everywhere else, compared with the middle of a spot
     sun_size: float = Field(default=8.0, gt=0)  # cells from the middle of a spot to where light is 60% as strong
@@ -98,6 +100,7 @@ class WorldConfig(BaseModel):
     spot_stay: float = Field(default=1500.0, gt=0)  # decisions a spot stays, on average, before it moves to a random place in its region
     food_growth: float = Field(default=3e-3, ge=0, le=0.1)  # share of the nutrients turned to food per step in full light
     food_decay: float = Field(default=2e-4, ge=0, le=0.1)  # share of uneaten food that dissolves into nutrients per step
+    food_drift_decay: float = Field(default=1e-3, ge=0, le=0.1)  # the same on top for food in the dark, so what drifts away from the light does not last
     food_spread: float = Field(default=0.005, ge=0, le=0.08)  # diffusion, cells^2 per step
     nutrient_spread: float = Field(default=0.05, ge=0, le=0.08)
     smell_spread: float = Field(default=0.08, ge=0, le=0.08)  # with smell_fade, food is smelt about 10 cells away
@@ -106,25 +109,42 @@ class WorldConfig(BaseModel):
     scent_fade: float = Field(default=1e-3, ge=0, le=1)  # fraction lost per step
     scent_release: float = Field(default=0.02, ge=0)  # at full release, per step
 
-    # ---- carrying ----
-    store_smell: float = Field(default=0.2, ge=0)  # smell of food put down, compared with as much growing food
-    store_decay: float = Field(default=2e-5, ge=0, le=0.1)  # share of food put down that dissolves per step
-    load_size: float = Field(default=0.4, ge=0)  # most matter a spore can carry, per cell of trunk area
-    drop_rate: float = Field(default=0.02, ge=0, le=0.1)  # share of its load a spore lets go per step
-    carry_cost: float = Field(default=2e-5, ge=0)  # per step, for a full load on a trunk of radius 1
+    fake_smell: float = Field(default=0.005, ge=0)  # the same for each of the smells of food and flesh that a spore can give off itself
+    harm: float = Field(default=1.5e-3, ge=0)  # wound per step, in energy to heal, per unit of scent above `harm_at`, on a trunk of radius 1 with no tolerance
+    harm_at: float = Field(default=0.3, ge=0)  # scent that does nothing to anyone
+
+    # ---- a second food, grown from the waste of the first ----
+    useful_waste: float = Field(default=0.5, ge=0, le=1)  # share of the light food eaten that becomes waste, not nutrients
+    dark_growth: float = Field(default=3e-3, ge=0, le=0.1)  # share of the waste turned to dark food per step, in the deepest, darkest water
+    dark_depth: float = Field(default=0.5, ge=0, lt=1)  # depth above which dark food grows
+    waste_decay: float = Field(default=2e-4, ge=0, le=0.1)  # share of the waste that turns to nutrients by itself per step
+    energy_per_dark: float = Field(default=0.12, ge=0)
+
+    # ---- seasons ----
+    season: float = Field(default=0.3, ge=0, le=1)  # share of its light the world loses in midwinter
+    year: int = Field(default=24_000, ge=1)  # steps from one midsummer to the next
+
+    # ---- building with body matter ----
+    build_rate: float = Field(default=2e-4, ge=0, le=0.01)  # share of its body a spore lays down per step at full effort
+    build_least: float = Field(default=0.3, ge=0, le=1)  # share of its full body below which it has none to spare
+    built_decay: float = Field(default=2e-5, ge=0, le=0.1)  # share of what is built that dissolves per step
+    built_half: float = Field(default=0.15, gt=0)  # matter in a cell at which it is half as solid as can be
+    built_drag: float = Field(default=0.5, ge=0, le=1)  # share of its speed that water loses per step in the most solid cell
+    energy_per_built: float = Field(default=0.3, ge=0)  # of eating it; must stay below `growth_energy`, or eating oneself would pay
 
     # ---- bodies and carcasses ----
     body_matter: float = Field(default=0.15, ge=0)  # matter in a full-grown body, per cell of trunk area
     growth_share: float = Field(default=0.05, ge=0, le=1)  # share of what a spore eats that builds its body
     growth_energy: float = Field(default=0.35, ge=0)  # energy to build a unit of body; must exceed what eating enough carcass to build it gives back
-    birth_growth: float = Field(default=0.7, ge=0, le=1)  # share of its full body a spore needs before it can split
+    birth_growth: float = Field(default=0.4, ge=0, le=1)  # share of its full body a spore needs before it can split
     start_growth: float = Field(default=0.5, gt=0, le=1)  # the same for the founders of a world
     carcass_smell: float = Field(default=30.0, ge=0)  # smell of a carcass compared with as much plant food
     carcass_bite: float = Field(default=0.012, ge=0, le=0.1)  # share of the carcass under its body that a spore eats per step: a meal takes time
     meat_growth: float = Field(default=0.3, ge=0, le=1)  # share of the carcass a spore eats that builds its body; flesh is easier to turn into flesh than plants are
-    diet_trade: float = Field(default=1.0, ge=0)  # how much a gut that suits one food loses on the other: 1 is an even swap, more makes halfway worse than either end, 0 lets every gut use both fully
+    diet_trade: float = Field(default=0.5, ge=0)  # what a gut gets out of a food is its share for it to this power: 1 is an even swap, more makes halfway worse than either end, 0 lets every gut use all of them fully
     diet_change: float = Field(default=0.03, ge=0, le=1)  # chance per birth that the gut is drawn afresh, on top of small changes
     blood_smell: float = Field(default=15.0, ge=0)  # smell of a wound, of the kind carcasses have, per unit of energy it will take to heal
+    rest_smell: float = Field(default=30.0, ge=0)  # smell of a resting body, of the same kind, compared with as much plant food; `carcass_smell` for the dead
     carcass_decay: float = Field(default=2e-4, ge=0, le=0.1)  # share that rots into nutrients per step
     mauling: float = Field(default=40.0, ge=0)  # steps of rest that one step of a full bite or stab takes from a resting spore
 
@@ -132,8 +152,11 @@ class WorldConfig(BaseModel):
 
     # ---- energy (per step) ----
     reserve: float = Field(default=0.5, gt=0)  # most energy a trunk of radius 1 can store; grows with its area
-    bite: float = Field(default=0.06, ge=0, le=0.1)  # share of the food under its body that a spore eats per step
-    energy_per_food: float = Field(default=0.08, gt=0)
+    bite: float = Field(default=0.06, ge=0, le=0.1)  # share of the food at its skin that a spore takes in per step, when water passes fast
+    trickle: float = Field(default=0.1, ge=0, le=1)  # the same in water that does not pass at all, compared with that; 1 makes moving no help
+    flow_half: float = Field(default=0.02, gt=0)  # speed of the water past the skin, cells per step, that brings in half of the rest
+    soak_gain: float = Field(default=2.0, ge=0)  # how much better soaking tissue takes in food than the skin of a trunk
+    energy_per_food: float = Field(default=0.12, gt=0)
     energy_per_carcass: float = Field(default=1.0, ge=0)
     upkeep: float = Field(default=5e-5, ge=0)  # for a trunk of radius 1, in proportion to its area
     nose_upkeep: float = Field(default=2e-6, ge=0)  # per step, for each nose at full strength
@@ -143,28 +166,32 @@ class WorldConfig(BaseModel):
     jet_upkeep: float = Field(default=1e-5, ge=0)  # the same, for a part that is all jet
     limb_muscle_upkeep: float = Field(default=1e-6, ge=0)  # the same, for one that is all muscle
     fat_upkeep: float = Field(default=2e-6, ge=0)  # the same, for one that is all fat and as wide as can be
+    soak_upkeep: float = Field(default=2e-6, ge=0)  # the same, for one that is all soaking tissue
+    glue_upkeep: float = Field(default=2e-6, ge=0)  # the same, for one that is all glue
+    tolerance_upkeep: float = Field(default=3e-5, ge=0)  # per step, for full tolerance of scent on a trunk of radius 1
     store_room: float = Field(default=0.1, ge=0)  # energy such a part holds per unit of length
-    work_cost: float = Field(default=0.025, ge=0)  # energy per unit of work limbs do on the water at a gentle beat, and jets always
-    sprint_cost: float = Field(default=0.125, ge=0)  # the same on top at full effort; grows with the square of the effort
+    work_cost: float = Field(default=0.01, ge=0)  # energy per unit of work limbs do on the water at a gentle beat, and jets always
+    sprint_cost: float = Field(default=0.05, ge=0)  # the same on top at full effort; grows with the square of the effort
     scent_cost: float = Field(default=1e-5, ge=0)
     brain_cost: float = Field(default=2e-8, ge=0)  # per connection
     start_energy: float = Field(default=0.7, gt=0, le=1)  # share of a full reserve, as are the next but one and `birth_energy`
-    rest_upkeep: float = Field(default=0.05, ge=0, le=1)  # upkeep while resting, as a fraction of normal
-    wake_energy: float = Field(default=0.25, gt=0, le=1)  # a resting spore wakes at this reserve
+    wake_energy: float = Field(default=0.25, gt=0, le=1)  # a resting spore, one that ran out of energy and stamina, wakes at this reserve
 
     # ---- touching ----
     stiffness: float = Field(default=0.02, ge=0, le=0.2)  # push per cell of overlap between two trunks
     rock_push: float = Field(default=0.08, ge=0, le=0.3)  # push of a rock on a trunk that is fully inside it
-    mouth_reach: float = Field(default=0.6, ge=0, le=0.7)  # how far past the nose a spore can bite or feed another
-    bite_strength: float = Field(default=5e-4, ge=0)  # a full bite by a trunk of radius 1, per step; grows with its area. Also the energy a full gift hands over
+    mouth_reach: float = Field(default=0.6, ge=0, le=0.7)  # how far past the nose a spore can bite another
+    bite_strength: float = Field(default=5e-4, ge=0)  # a full bite by a trunk of radius 1, per step; grows with its area.
     stab_strength: float = Field(default=4e-3, ge=0)  # wound per step from a full-length spike on a trunk of radius 1; grows with its area
     charge_speed: float = Field(default=0.04, gt=0)  # closing speed at which a stab does its full damage; faster does up to double
-    grab_strength: float = Field(default=0.05, ge=0, le=0.2)  # pull per cell of a grab at full strength
-    grab_cost: float = Field(default=2e-5, ge=0)  # per step at full grab
+    stick_strength: float = Field(default=0.05, ge=0, le=0.2)  # pull per cell of gap of all the glue a spore can use at once
     jaw_upkeep: float = Field(default=1e-5, ge=0)  # per step, for a jaw of strength 1
     armour_upkeep: float = Field(default=1e-4, ge=0)  # per step, for full armour on a trunk of radius 1
     bite_tear: float = Field(default=2.0, ge=0)  # wound a bite leaves, in the energy it takes to heal, compared with `bite_strength`
-    bite_hold: float = Field(default=0.5, ge=0)  # how firmly a full bite holds on, compared with a full grab, for a jaw of strength 1
+    rest_tear: float = Field(default=3.0, ge=0)  # how much deeper bites and stabs go in a resting spore, which cannot flinch or turn away
+    limb_push: float = Field(default=0.02, ge=0, le=0.05)  # push per cell of overlap between a limb and a trunk or another limb; 0 lets limbs pass through
+    sever: float = Field(default=0.05, ge=0)  # wound that bites a piece of 1 cell off, in energy; twice that if it is all hard. 0 keeps every limb whole
+    regrow: float = Field(default=1e-4, ge=0, le=0.1)  # share of a lost piece that grows back per step
     wound_slow: float = Field(default=0.5, ge=0, le=1)  # share of its beat a spore loses when its wounds are nearly deep enough to kill
     healing: float = Field(default=1e-3, ge=0, le=0.1)  # share of a wound healed per step, paid for in energy
     lethal_wound: float = Field(default=0.5, gt=0)  # a wound that would take this share of a full reserve to heal kills
@@ -172,11 +199,20 @@ class WorldConfig(BaseModel):
 
     # ---- life and death ----
     lifespan: int = Field(default=60_000, ge=1)  # steps, on average; each spore gets 0.7 to 1.3 times this
-    rest_limit: int = Field(default=8_000, ge=0)  # steps a starved spore can rest before it dies
+    rest_limit: int = Field(default=4_000, ge=0)  # steps a starved spore can rest before it dies
     min_spores: int = Field(default=0, ge=0)  # below this, unrelated spores drift in; 0 allows extinction
-    birth_energy: float = Field(default=0.6, gt=0, le=1)  # least energy for splitting in two
-    birth_kept: float = Field(default=0.9, ge=0, le=1)  # share of the child's half that survives the birth
+    birth_energy: float = Field(default=0.3, gt=0, le=1)  # least energy for splitting in two
+    child_least: float = Field(default=0.1, gt=0, lt=1)  # share of its energy and body a spore gives a child when it hardly wants to split
+    child_most: float = Field(default=0.9, gt=0, lt=1)  # and when it wants to as much as it can
+    mix: float = Field(default=1.0, ge=0, le=1)  # how evenly the genes of a child come from its parent and a spore stuck to it; 0 takes the parent's only
+    birth_kept: float = Field(default=0.9, ge=0, le=1)  # share of the energy given to a child that survives the birth
     birth_gap: float = Field(default=3.0, ge=0)  # cells behind its parent that a child appears
+
+    # ---- who founds the next world, as shares of `start_spores`; new random spores make up the rest. See `founding` ----
+    found_alive: float = Field(default=0.4, ge=0, le=1)  # mutated from spores alive at the end
+    found_longest: float = Field(default=0.2, ge=0, le=1)  # mutated from the longest-lived
+    found_different: float = Field(default=0.2, ge=0, le=1)  # copies of the most different ones
+    family_most: float = Field(default=0.25, gt=0, le=1)  # most from one family, however well it did
 
     # ---- mutation ----
     mutation: float = Field(default=1.0, ge=0)  # scales every mutation; 0 makes exact copies
@@ -200,4 +236,6 @@ class WorldConfig(BaseModel):
         for cells, count in ((self.nx, self.regions_x), (self.ny, self.regions_y)):
             if cells % count or (count > 1 and cells // count < 64):
                 raise ValueError(f"{cells} cells do not divide into {count} regions of a whole number of cells, at least 64 each")
+        if self.found_alive + self.found_longest + self.found_different > 1 + 1e-9:
+            raise ValueError("the shares of founders add up to more than 1")
         return self
