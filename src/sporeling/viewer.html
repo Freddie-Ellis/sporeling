@@ -1,0 +1,1024 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>sporeling replay</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#090c11;--bg-2:#0e1219;--fg:#e9edf2;--fg-2:#93a0ae;--line:rgba(190,210,232,.11);--line-2:rgba(190,210,232,.24);--data:#8ec5f0;color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 "Inter Tight",Inter,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:1720px;margin:auto;padding:22px 26px;display:grid;grid-template-columns:minmax(0,1fr) 370px;gap:18px 26px}
+header{grid-column:1/-1}h1{font-size:1.5rem;font-weight:400;letter-spacing:-.02em;margin:0}h2{font-size:.95rem;font-weight:500;margin:0}p{margin:2px 0;color:var(--fg-2)}
+.row{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin:10px 0}
+button{font:inherit;color:var(--fg-2);background:none;border:0;border-radius:99px;padding:4px 11px;cursor:pointer;transition:color .15s,background .15s}
+button:hover{color:var(--fg)}button[aria-pressed=true]{background:rgba(190,210,232,.14);color:var(--fg)}
+button:focus-visible,input:focus-visible,canvas:focus-visible{outline:1.5px solid var(--data);outline-offset:2px}
+.group{display:flex;flex-wrap:wrap;gap:2px;align-items:center;border:1px solid var(--line);border-radius:99px;padding:2px}.group>span{color:var(--fg-2);padding:0 6px 0 11px}
+#play,#follow{border:1px solid var(--line-2);color:var(--fg)}#play{min-width:74px}#scrub{flex:1;min-width:160px;height:2px;accent-color:var(--data)}#clock{font-variant-numeric:tabular-nums;color:var(--fg-2);min-width:150px;text-align:right}
+canvas{display:block;width:100%}#world{border-radius:12px;box-shadow:0 0 0 1px var(--line);cursor:grab;touch-action:none}
+label{color:var(--fg-2);display:inline-flex;gap:7px;align-items:center;cursor:pointer}input[type=checkbox]{accent-color:var(--data)}
+#key{color:var(--fg-2);font-size:.82rem;gap:6px 8px}#ramp{width:110px;height:4px;border-radius:9px}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;margin-left:14px}
+aside{display:grid;gap:26px;align-content:start}.panel{border-top:1px solid var(--line-2);padding-top:12px}
+.chart{margin-top:14px}.chart div{display:flex;justify-content:space-between;color:var(--fg-2);font-size:.82rem}.chart b{color:var(--fg);font-weight:500;font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}h3{font-size:.8rem;font-weight:500;margin:8px 0 0;grid-column:1/-1}
+.who{display:grid;grid-template-columns:92px 1fr;gap:14px;align-items:center}.who p{font-size:.85rem}.life{height:2px;background:var(--line);margin-top:8px}.life i{display:block;height:100%;background:var(--fg-2)}
+.now{margin:12px 0 0}.now b{font-size:1.1rem;font-weight:500}#dot{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:8px}#doing{color:var(--fg);min-height:4.5em}#wants{min-height:3em}#wants::before{content:"Wants to: "}
+button.spore{padding:0;color:var(--data);border-radius:3px;text-decoration:underline;text-decoration-color:var(--line-2);text-underline-offset:3px}
+#strip{margin-top:10px;border-radius:3px;cursor:pointer;background:var(--bg-2)}#shares{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:.78rem;color:var(--fg-2);margin:7px 0 10px;min-height:3.2em;align-content:start}#shares i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
+.vital{display:grid;grid-template-columns:72px minmax(0,1fr) 42px;gap:10px;align-items:center;font-size:.85rem;color:var(--fg-2)}.vital canvas{cursor:pointer}.vital b{font-weight:500;color:var(--fg);text-align:right;font-variant-numeric:tabular-nums}
+#tabs{margin:14px 0 10px;justify-content:space-between}.tab{min-height:210px}.note{font-size:.82rem;margin-top:10px}
+dl{display:grid;grid-template-columns:96px minmax(0,1fr);gap:5px 10px;margin:0;font-size:.88rem;align-content:start}dt{color:var(--fg-2)}dd{margin:0}
+.bar{display:grid;grid-template-columns:92px 38px minmax(0,1fr) 46px;gap:6px;align-items:center;font-size:.85rem;line-height:1.75}.bar small{color:var(--fg-2);font-size:.75rem}.bar small:nth-child(2){text-align:right}.bar div{height:6px;border-radius:3px;position:relative;background:linear-gradient(var(--fg-2),var(--fg-2)) 50%/1px 100% no-repeat,var(--bg-2)}.bar i{position:absolute;top:1px;bottom:1px;border-radius:2px}#readings{margin-top:12px}
+.gone .vital,.gone .tab{opacity:.6}
+summary{cursor:pointer;width:max-content}#legend{border-top:1px solid var(--line-2);padding-top:12px;margin-top:10px}.marks{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px 24px;margin:4px 0 12px}.marks div{display:grid;grid-template-columns:44px 1fr;gap:12px;align-items:start}.marks p{font-size:.82rem;line-height:1.4;margin:0}.marks b{font-weight:500;color:var(--fg);display:block}.marks svg{width:44px;height:24px}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<main>
+<header><h1 id="title"></h1><p id="note">Loading…</p></header>
+<section>
+  <div class="row">
+    <div class="group" id="fields"><span>Show</span></div>
+    <div class="group" id="colours"><span>Colour by</span></div>
+    <label><input type="checkbox" id="trails" checked>Trails</label>
+    <label><input type="checkbox" id="contacts">Mark fights and meals</label>
+    <button id="follow" aria-pressed="false">Follow selected</button>
+    <div class="group" role="group" aria-label="Zoom"><button id="wider" aria-label="Zoom out">−</button><button id="closer" aria-label="Zoom in">+</button><button id="whole">Whole world</button></div>
+  </div>
+  <canvas id="world" tabindex="0" aria-label="The simulated world. Click a spore to select it."></canvas>
+  <div class="row">
+    <button id="play">Play</button>
+    <input type="range" id="scrub" min="0" value="0" step="1" aria-label="Frame">
+    <span id="clock"></span>
+    <div class="group" id="rates"><span>Speed</span></div>
+  </div>
+  <div class="row" id="key">
+    <span id="ground"><span id="lo"></span> <canvas id="ramp" width="130" height="10" style="display:inline-block"></canvas> <span id="hi"></span></span>
+    <span id="family">Colours and patterns are the ones each spore chose</span>
+  </div>
+  <p>The world has no edges: a spore leaving one side comes back on the opposite side. Scroll or use + and − to zoom, drag to move, and click a spore to select it. Space plays or pauses, the left and right arrows step one frame.</p>
+  <details id="legend" open><summary>What the marks mean</summary><div class="marks">
+    <h3>The world</h3>
+    <div><svg viewBox="0 0 44 24"><path d="M4 7H20M16 13H40M8 19H26" stroke="#96b8d6" stroke-opacity=".6"/></svg><p><b>Fine blue-grey streaks</b> The current. They move with the water, and longer means faster.</p></div>
+    <div><svg viewBox="0 0 44 24"><path d="M8 13C8 5 17 2 25 4 35 5 39 11 36 17 32 23 11 23 8 13Z" fill="#151b24" stroke="#576778"/><path d="M14 13C14 8 20 7 25 8 31 9 32 13 30 16 26 19 15 18 14 13Z" fill="none" stroke="#33404e"/></svg><p><b>Dark shapes with contour lines</b> Rocks. Nothing passes through them, and no eye sees past them.</p></div>
+    <div><svg viewBox="0 0 44 24"><defs><radialGradient id="sunny"><stop stop-color="#ffd678" stop-opacity=".45"/><stop offset="1" stop-color="#ffd678" stop-opacity="0"/></radialGradient></defs><circle cx="22" cy="12" r="12" fill="url(#sunny)"/></svg><p><b>Warm glow</b> Sunlight, the only place food grows: broad beds in shallow water, small vents in deep water. Now and then a patch moves.</p></div>
+    <div><svg viewBox="0 0 44 24"><g fill="#96e8a8"><circle cx="8" cy="8" r="1.8"/><circle cx="17" cy="16" r="2.2"/><circle cx="25" cy="7" r="1.5"/><circle cx="34" cy="14" r="2"/><circle cx="39" cy="6" r="1.4"/></g></svg><p><b>Green haze, or crumbs close up</b> Plant food. Crumbs slide into the spore that eats them.</p></div>
+    <div><svg viewBox="0 0 44 24"><ellipse cx="22" cy="12" rx="18" ry="9" fill="#462c3a"/></svg><p><b>Murky purple cloud</b> What is left of carcasses. It lies where the spore fell and can be eaten until it rots away, best by spores with a gut for meat, and one that died well fed gives more energy.</p></div>
+    <h3>A spore, close up</h3>
+    <div><svg viewBox="0 0 44 24"><ellipse cx="22" cy="12" rx="17" ry="7" fill="#7fb8e022" stroke="#9fd0f2"/><path d="M13 12H31" stroke="#ffe296" stroke-width="2" stroke-linecap="round"/></svg><p><b>Yellow line inside</b> Energy. Longer and brighter means a fuller reserve. Bigger bodies store more.</p></div>
+    <div><svg viewBox="0 0 44 24"><path d="M4 12C14 3 32 3 40 12 32 21 14 21 4 12Z" fill="#7fb8e022" stroke="#9fd0f2"/></svg><p><b>Leaf</b> A piece of a limb. Pieces join end to end and branch. Broad ones hold the water, and a thicker spine means more muscle, which makes it beat. Pale grey is hard stuff, warm yellow is fat that stores energy.</p></div>
+    <div><svg viewBox="0 0 44 24"><path d="M4 8 40 12 4 16Z" fill="#dfe6ee"/></svg><p><b>Bright needle</b> A piece that is both narrow and hard. Its tip wounds any body it is in, and a bigger spore drives it in harder.</p></div>
+    <div><svg viewBox="0 0 44 24"><path d="M30 5A11 9 0 1 0 30 19M27 8A7 5.5 0 1 0 27 16" fill="none" stroke="#bed0e2"/></svg><p><b>Rings around the body</b> Armour, from one to four rings, open at the mouth. It adds drag and tires its wearer.</p></div>
+    <div><svg viewBox="0 0 44 24"><path d="M12 8Q26 2 32 10M12 16Q26 22 32 14" fill="none" stroke="#dfe6ee" stroke-width="1.6"/></svg><p><b>Two small hooks at the front</b> The jaw. It opens and closes while biting or eating a carcass.</p></div>
+    <div><svg viewBox="0 0 44 24"><path d="M8 12 40 2V22Z" fill="#d6e6f6" fill-opacity=".16"/><circle cx="8" cy="12" r="2.4" fill="#fff"/></svg><p><b>White dots</b> Eyes. A faint fan shows what each eye of the selected spore covers.</p></div>
+    <div><svg viewBox="0 0 44 24"><g fill="#9ce3a4"><circle cx="16" cy="7" r="2.2"/><circle cx="13" cy="12" r="2.2"/><circle cx="16" cy="17" r="2.2"/></g></svg><p><b>Green beads at the back</b> Food it is carrying. A full load adds drag.</p></div>
+    <div><svg viewBox="0 0 44 24"><ellipse cx="22" cy="12" rx="17" ry="7" fill="none" stroke="#8a94a0" stroke-dasharray="4 3"/></svg><p><b>Grey and dashed</b> Resting, out of energy, however lightly wounded. A dead body also breaks up and fades.</p></div>
+    <h3>What happens</h3>
+    <div><svg viewBox="0 0 44 24"><path d="M4 16C14 6 24 20 40 9" fill="none" stroke="#ff5c6c" stroke-width="1.6"/></svg><p><b>Red trail</b> Left behind by a wounded spore. Red slits on a body are its open wounds. Deep ones kill, scratches heal.</p></div>
+    <div><svg viewBox="0 0 44 24"><ellipse cx="22" cy="12" rx="17" ry="7" fill="#ff5c6c66" stroke="#9fd0f2"/></svg><p><b>Body flushed red, twitching</b> Being bitten or stabbed right now.</p></div>
+    <div><svg viewBox="0 0 44 24"><path d="M12 12H4M14 7 8 2M14 17 8 22M20 6V1M20 18V23" stroke="#fff"/></svg><p><b>White sparks</b> A sharp tip going in.</p></div>
+    <div><svg viewBox="0 0 44 24"><path d="M4 12H40" stroke="#ffe296" stroke-opacity=".4"/><path d="M16 12H30" stroke="#ffe296" stroke-width="2.4"/></svg><p><b>Yellow light between two</b> A bite. It wounds and holds on, and the biter gains nothing until it eats the carcass.</p></div>
+    <div><svg viewBox="0 0 44 24"><path d="M4 12H40" stroke="#86ebbe" stroke-opacity=".4"/><path d="M16 12H30" stroke="#86ebbe" stroke-width="2.4"/></svg><p><b>Green light between two</b> Energy given as a gift.</p></div>
+    <div><svg viewBox="0 0 44 24"><path d="M4 17C16 17 22 6 40 7" fill="none" stroke="#eceef1" stroke-opacity=".6" stroke-width="1.6"/></svg><p><b>Pale trail</b> Where the selected spore has been. In the whole-world view every awake spore has a short one.</p></div>
+    <div><svg viewBox="0 0 44 24"><path d="M12 7V2H17M27 2H32V7M32 17V22H27M17 22H12V17" fill="none" stroke="#eceef1" stroke-width="1.5"/></svg><p><b>Corner brackets</b> The selected spore. A thin circle is the one a click would select.</p></div>
+    <div><svg viewBox="0 0 44 24"><path d="M4 6H40" stroke="#ff5c6c" stroke-width="2"/><path d="M4 12H40" stroke="#86ebbe" stroke-width="2"/><path d="M4 18H40" stroke="#e2a0b0" stroke-width="2"/></svg><p><b>Short bar above a spore</b> Red is fighting, green is giving, pink is eating a carcass. Shown when “Mark fights and meals” is on.</p></div>
+  </div></details>
+</section>
+<aside>
+  <div class="panel" id="inspector" style="visibility:hidden">
+    <div class="who"><canvas id="portrait" aria-hidden="true"></canvas><div><h2 id="who"></h2><div><p id="lived"></p><div class="life"><i id="life"></i></div></div></div></div>
+    <div class="now"><span id="dot"></span><b id="act"></b><p id="doing"></p><p id="wants"></p></div>
+    <canvas id="strip" aria-label="What it did over its last moments"></canvas><div id="shares"></div>
+    <div id="vitals"></div>
+    <div class="group" id="tabs" role="group" aria-label="More about this spore"></div>
+    <div class="tab" id="tab-Wants"><div id="wishes"></div><p class="note" id="wishnote"></p></div>
+    <dl class="tab" id="tab-Body"></dl>
+    <div class="tab" id="tab-Senses"><dl id="organs"></dl><div id="readings"></div><p class="note" id="sensenote"></p></div>
+    <dl class="tab" id="tab-Family"></dl>
+    <div class="tab" id="tab-Brain"><p id="wires" style="color:var(--fg);margin-bottom:6px"></p><dl id="thoughts"></dl><canvas id="brain" style="margin-top:10px" aria-label="What pushes what in the selected spore's brain"></canvas><p class="note" id="braininfo"></p></div>
+  </div>
+  <div class="panel"><h2>Everyone</h2><div id="everyone"></div></div>
+</aside>
+</main>
+<script type="application/json" id="recording">__RECORDING__</script>
+<script>
+(async () => {
+const $ = (id) => document.getElementById(id);
+const rec = JSON.parse($("recording").textContent);
+$("title").textContent = rec.title;
+const live = rec.live === true, KEEP = 1500, FORGET = 300; // live mode holds the last 1200 to 1500 frames
+let buffer;
+if (!live) try {
+  const zipped = Uint8Array.from(atob(rec.blob), (c) => c.charCodeAt(0));
+  buffer = await new Response(new Blob([zipped]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+} catch (e) { $("note").textContent = "This recording could not be read: " + e.message; return; }
+$("note").textContent = rec.note;
+
+const [NX, NY] = rec.size, [, ROWS, COLS] = rec.arrays.food.shape, N = rec.arrays.energy.shape[1];
+let T = live ? 0 : rec.arrays.food.shape[0]; // frames held
+const get = (name) => {
+  const a = rec.arrays[name], n = a.shape.reduce((p, q) => p * q, 1);
+  if (live) return new (a.scale === null ? Float32Array : Int8Array)(name === "brains" ? n / N : n * KEEP);
+  return a.scale === null ? new Float32Array(buffer, a.offset, n) : new Int8Array(buffer, a.offset, n);
+};
+const TRACK_NAMES = ["position", "heading", "fins", "roots", "fin_size", "sharp", "width", "sinew", "hard", "fat", "hollow", "nerve", "tank", "squirt", "armour", "jaw", "radius", "stretch", "eyes", "grown", "muscle", "tired", "wound", "load", "hue", "shown", "pattern", "state", "energy", "eaten", "age", "generation", "id", "mouth_on", "mouthful", "stabbing", "killed", "scavenged", "wishes", "noses", "parent", "children", "lifespan", "resting", "learn_rate", "explore"]; // in the order the live world sends them
+const steps = get("steps"), tracks = TRACK_NAMES.map(get), [position, heading, fins, roots, finSize, sharp, breadth, sinew, hard, fat, hollow, nerve, tank, squirt, armour, jaw, radius, stretch, eyes, grown, muscle, tired, wound, load, hue, shownHue, pattern, state, energy, eaten, age, generation, id, mouthOn, mouthful, stabbing, killed, scavenged, wishes, noses, parent, children, lifespan, resting, learnRate, explore] = tracks;
+const F = rec.arrays.fins.shape[2], E = rec.arrays.eyes.shape[2], NOSES = rec.arrays.noses.shape[2], [KEPT, , TARGETS, SOURCES] = rec.arrays.brains.shape, FELT = rec.senses.length, NEURONS = SOURCES - FELT - 1;
+const brains = get("brains"), brainScale = live ? 1 : rec.arrays.brains.scale / 127, brainIds = live ? null : get("brain_ids");
+// the selected spore's mind in each frame since it was selected: id, step, last reward, expected reward, senses, neurons
+const MIND = 4 + FELT + NEURONS, minds = live ? new Float32Array(KEEP * MIND).fill(-1) : null; let brainOf = -1; // whose connections are in `brains`
+const mindAt = (t) => live && minds[t * MIND] === pickedId ? minds.subarray(t * MIND, (t + 1) * MIND) : null;
+function keepMind(row) { // a mind as the live world sends it, with the strength of every connection after it
+  if (row[0] !== pickedId) return; brains.set(row.subarray(MIND)); brainOf = pickedId;
+  let t = T - 1; while (t > 0 && steps[t] > row[1]) t--; if (steps[t] === row[1]) minds.set(row.subarray(0, MIND), t * MIND);
+}
+
+// ---- colour: one hue for amounts; blue and orange around the dark page colour for spin, as on the site ----
+const BG = [9, 12, 17], BLUE = [90, 176, 255], ORANGE = [255, 106, 61], GREEN = [60, 170, 100], VIOLET = [170, 120, 255], MEAT = [205, 105, 95], MURK = [70, 44, 58];
+const rgb = (c, a) => [0, 1, 2].map((i) => Math.round(BG[i] + (c[i] - BG[i]) * a));
+const spin = (v) => rgb(v > 0 ? ORANGE : BLUE, Math.pow(Math.min(Math.abs(v), 1), 0.7));
+const amount = (c, top) => (v) => rgb(c, top * Math.max(0, v));
+const FIELDS = {
+  Food: { data: get("food"), colour: amount(GREEN, 0.8), lo: "No food", hi: "plenty" },
+  Carcasses: { data: get("carcass"), colour: amount(MEAT, 0.95), lo: "No carcass", hi: "fresh" },
+  "Carcass smell": { data: get("rot"), colour: amount([226, 140, 160], 0.8), lo: "No smell of the dead", hi: "strong" },
+  "Food smell": { data: get("smell"), colour: amount([190, 190, 90], 0.8), lo: "No smell of food", hi: "strong" },
+  Swirl: { data: get("swirl"), colour: spin, lo: "Water spinning clockwise", hi: "anticlockwise", signed: true },
+  Speed: { data: get("speed"), colour: amount(BLUE, 0.8), lo: "Still water", hi: "fast" },
+  Scent: { data: get("scent"), colour: amount(VIOLET, 0.9), lo: "No scent", hi: "strong" },
+  Sunlight: { data: get("light"), colour: amount([255, 214, 120], 0.75), lo: "Dim", hi: "bright: food grows best" },
+  Nothing: null,
+};
+const lut = {};
+for (const [name, f] of Object.entries(FIELDS)) if (f) lut[name] = Array.from({ length: 256 }, (_, i) => f.colour((i - 128) / 127));
+
+// ---- population over time ----
+const room = live ? KEEP : T, meanEnergy = new Float32Array(room), alive = new Float32Array(room), meanGeneration = new Float32Array(room), bites = new Float32Array(room), gifts = new Float32Array(room), feasts = new Float32Array(room);
+const SUMMARIES = [meanEnergy, alive, meanGeneration, bites, gifts, feasts], NOTICED = 0.1, FEAST = 0.02; // smallest bite or gift worth showing, as a share of a full bite
+function summarise(t) {
+  let e = 0, n = 0, g = 0, b = 0, h = 0, s = 0;
+  for (let i = t * N; i < (t + 1) * N; i++) if (state[i]) { n++; e += energy[i]; g += generation[i]; if (mouthful[i] > NOTICED) b++; if (mouthful[i] < -NOTICED) h++; if (scavenged[i] > FEAST) s++; }
+  alive[t] = n; meanEnergy[t] = n ? e / n : 0; meanGeneration[t] = n ? g / n : 0; bites[t] = b; gifts[t] = h; feasts[t] = s;
+}
+for (let t = 0; t < T; t++) summarise(t);
+
+// ---- state ----
+let paneled = -1; // frame the side panel shows
+let frame = 0, playing = false, rate = 1, field = "Food", picked = Math.max(0, state.indexOf(2)), pickedId = id[picked], colourBy = "Chosen looks", following = false, last = 0, dirty = true;
+const seek = (i) => { frame = Math.max(0, Math.min(T - 1, i)); dirty = true; };
+const setPlaying = (on) => { if (on && frame >= T - 1 && !live) frame = 0; playing = on; last = 0; $("play").textContent = on ? "Pause" : "Play"; dirty = true; };
+const select = (t, i) => { picked = i; pickedId = id[t * N + i]; dirty = true; paneled = -1; probe = null; if (live) fetchMind(); };
+
+function choices(host, names, start, pick) {
+  const all = names.map((name) => {
+    const b = document.createElement("button"); b.textContent = name; b.setAttribute("aria-pressed", String(name === start));
+    b.onclick = () => { all.forEach((o) => o.setAttribute("aria-pressed", String(o === b))); pick(name); dirty = true; };
+    host.append(b); return b;
+  });
+}
+const RATES = { "½×": 0.5, "1×": 1, "2×": 2, "4×": 4, ...(live ? { "As fast as it can": 8 } : {}) };
+choices($("fields"), Object.keys(FIELDS), field, (n) => { field = n; drawKey(); });
+const COLOURINGS = { "Chosen looks": "Colours and patterns are the ones each spore chose", Family: "Relatives have similar colours", Energy: "Red is starving, green is full" };
+choices($("colours"), Object.keys(COLOURINGS), colourBy, (n) => { colourBy = n; $("family").textContent = COLOURINGS[n]; });
+choices($("rates"), Object.keys(RATES), "1×", (n) => { rate = RATES[n]; });
+$("scrub").max = T - 1;
+$("scrub").oninput = (e) => { setPlaying(false); seek(+e.target.value); };
+$("play").onclick = () => setPlaying(!playing);
+for (const box of ["trails", "contacts"]) $(box).onchange = () => { dirty = true; };
+$("follow").onclick = () => { following = !following; if (following && camera.zoom < 6) camera.zoom = 6; $("follow").setAttribute("aria-pressed", String(following)); dirty = true; };
+addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === " " && !e.target.closest("button,input,summary")) { e.preventDefault(); setPlaying(!playing); }
+  if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && e.target !== $("scrub")) { e.preventDefault(); setPlaying(false); seek(Math.floor(frame) + (e.key === "ArrowRight" ? 1 : -1)); }
+});
+function drawKey() {
+  const f = FIELDS[field]; $("ground").style.display = f ? "" : "none"; if (!f) return;
+  $("lo").textContent = f.lo; $("hi").textContent = f.hi;
+  const g = $("ramp").getContext("2d");
+  for (let x = 0; x < 130; x++) { const t = x / 129; g.fillStyle = `rgb(${f.colour(f.signed ? 2 * t - 1 : t)})`; g.fillRect(x, 0, 1, 10); }
+}
+
+// ---- the world ----
+const world = $("world"); let g = world.getContext("2d"); // the portrait borrows this brush for a moment
+const tile = document.createElement("canvas"); tile.width = COLS; tile.height = ROWS;
+const tctx = tile.getContext("2d"), pixels = tctx.createImageData(COLS, ROWS);
+let W = 0, H = 0, view = { scale: 1, x0: 0, y0: 0 };
+function fit(canvas, height) {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  canvas.style.height = height + "px"; canvas.width = Math.round(canvas.clientWidth * dpr); canvas.height = Math.round(height * dpr);
+  canvas.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+// cell centres are whole numbers, so cell 0 spans -0.5 to 0.5; the lattice's y points up, the canvas's down
+const sx = (x) => (x + 0.5 - view.x0) * view.scale, sy = (y) => (NY - 0.5 - y - view.y0) * view.scale;
+// everything repeats across the periodic edges, so draw each copy that can be seen
+function copies(x, y, reach, draw) {
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+    const px = sx(x + i * NX), py = sy(y + j * NY);
+    if (px > -reach && px < W + reach && py > -reach && py < H + reach) draw(px, py);
+  }
+}
+const at = (t, i) => (t * N + i) * 2;
+const present = (t) => state[t * N + picked] > 0 && id[t * N + picked] === pickedId;
+
+function trail(t, i, length, width, alpha) {
+  for (let k = Math.max(1, t - length); k <= t; k++) {
+    if (!state[(k - 1) * N + i] || id[(k - 1) * N + i] !== id[t * N + i]) continue; // another spore had this place
+    const a = at(k - 1, i), b = at(k, i), dx = position[b] - position[a], dy = position[b + 1] - position[a + 1];
+    if (Math.abs(dx) > NX / 2 || Math.abs(dy) > NY / 2) continue; // crossed an edge
+    g.globalAlpha = alpha * (1 - (t - k) / (length + 1)); g.lineWidth = width;
+    copies(position[b], position[b + 1], 20, (x, y) => { g.beginPath(); g.moveTo(x - dx * view.scale, y + dy * view.scale); g.lineTo(x, y); g.stroke(); });
+  }
+  g.globalAlpha = 1;
+}
+
+// ---- where the camera looks: scroll to zoom, drag to move, both across the periodic edges ----
+const camera = { zoom: 1, x: NX / 2, y: NY / 2 }; // the cell at the centre of the picture
+const ZOOM_MOST = 24;
+function placeCamera(t, u) {
+  if (following && present(t)) { const p = pose(t, u, picked); camera.x = p.x; camera.y = p.y; }
+  const wrap = (v, n) => ((v % n) + n) % n;
+  camera.x = wrap(camera.x, NX); camera.y = wrap(camera.y, NY);
+  if (camera.zoom === 1) { camera.x = NX / 2 - 0.5; camera.y = NY / 2 - 0.5; }
+  view = { scale: W / NX * camera.zoom, x0: camera.x + 0.5 - NX / 2 / camera.zoom, y0: NY - 0.5 - camera.y - NY / 2 / camera.zoom };
+}
+function zoomBy(factor, px = W / 2, py = H / 2) {
+  const before = view.scale, zoom = Math.max(1, Math.min(ZOOM_MOST, camera.zoom * factor)), after = W / NX * zoom;
+  if (!following) { camera.x += (px - W / 2) * (1 / before - 1 / after); camera.y -= (py - H / 2) * (1 / before - 1 / after); }
+  camera.zoom = zoom < 1.02 ? 1 : zoom; dirty = true;
+}
+
+// ---- movement between frames, so that bodies glide instead of jumping ----
+const nearer = (d, n) => d - Math.round(d / n) * n;
+const TURN = 2 * Math.PI;
+function pose(t, u, i) {
+  const j = t * N + i, n = j + N, next = u > 0 && t + 1 < T && state[n] && id[n] === id[j], prev = t > 0 && state[j - N] && id[j - N] === id[j];
+  const p = { x: position[2 * j], y: position[2 * j + 1], heading: heading[j], limbs: [], roots: [], bend: [], vx: 0, vy: 0 };
+  const from = next ? j : j - N, to = next ? n : j;
+  if (next || prev) { p.vx = nearer(position[2 * to] - position[2 * from], NX); p.vy = nearer(position[2 * to + 1] - position[2 * from + 1], NY); }
+  if (next) { p.x += p.vx * u; p.y += p.vy * u; p.heading += nearer(heading[n] - heading[j], TURN) * u; }
+  for (let f = 0; f < F; f++) {
+    const swing = next || prev ? fins[to * F + f] - fins[from * F + f] : 0;
+    p.limbs.push(fins[j * F + f] + (next ? nearer(swing, TURN) * u : 0)); p.bend.push(Math.max(-1, Math.min(1, nearer(swing, TURN)))); // blades trail behind their stroke
+    for (const a of [2 * f, 2 * f + 1]) p.roots.push(roots[j * 2 * F + a] + (next ? (roots[n * 2 * F + a] - roots[j * 2 * F + a]) * u : 0));
+  }
+  return p;
+}
+
+const PIECE = { sharps: sharp, widths: breadth, sinews: sinew, hards: hard, fats: fat, squirts: squirt };
+const tissue = (j, keep = false) => Object.fromEntries(Object.entries(PIECE).map(([name, track]) => [name, keep ? track.slice(j * F, (j + 1) * F) : track.subarray(j * F, (j + 1) * F)]));
+
+// ---- remains: a carcass is only a cloud in the simulation, so each body is kept where its cloud drifts to ----
+let remains = [];
+const REACH = 3, DECAYED = 0.12; // blocks searched around a body; share of its matter left when it stops being drawn
+const blockX = NX / COLS, blockY = NY / ROWS;
+function meatNear(t, x, y) {
+  const data = FIELDS.Carcasses.data, cx = Math.floor((x + 0.5) / blockX), cy = Math.floor((y + 0.5) / blockY);
+  let sum = 0, mx = 0, my = 0;
+  for (let a = -REACH; a <= REACH; a++) for (let b = -REACH; b <= REACH; b++) {
+    const v = Math.max(0, data[t * ROWS * COLS + ((cy + a + ROWS) % ROWS) * COLS + (cx + b + COLS) % COLS]) * Math.exp(-(a * a + b * b) / 6);
+    sum += v; mx += v * ((cx + b + 0.5) * blockX - 0.5); my += v * ((cy + a + 0.5) * blockY - 0.5);
+  }
+  return { sum, x: sum ? mx / sum : x, y: sum ? my / sum : y };
+}
+function trackRemains(t) {
+  if (t === 0) return;
+  for (let i = 0; i < N; i++) {
+    const now = t * N + i, j = now - N; if (!state[j] || (state[now] && id[now] === id[j])) continue;
+    remains.push({ start: t, open: true, most: 0, path: [], heading: heading[j], radius: radius[j], stretch: stretch[j], hue: hue[j], shown: shownHue[j], pattern: pattern[j], armour: armour[j], jaw: jaw[j], seed: id[j],
+      killed: !state[now] && killed[now] > 0, x: position[2 * j], y: position[2 * j + 1], limbs: [...fins.subarray(j * F, (j + 1) * F)], roots: [...roots.subarray(j * 2 * F, (j + 1) * 2 * F)], sizes: finSize.slice(j * F, (j + 1) * F), ...tissue(j, true) });
+  }
+  for (const r of remains) if (r.open) {
+    const m = meatNear(t, r.x, r.y);
+    r.x += Math.max(-0.8, Math.min(0.8, nearer(m.x - r.x, NX))); r.y += Math.max(-0.8, Math.min(0.8, nearer(m.y - r.y, NY)));
+    r.most = Math.max(r.most, m.sum); const left = r.most ? m.sum / r.most : 0;
+    r.path.push([r.x, r.y, left]); if (left < DECAYED || r.path.length > 1200) r.open = false;
+  }
+}
+function forgetRemains() { for (const r of remains) r.start -= FORGET; remains = remains.filter((r) => r.start + r.path.length > 0); }
+for (let t = 0; t < T; t++) trackRemains(t);
+
+// ---- bodies: fine lines and glass, drawn in cells, facing +x with y up; every part comes from the genes ----
+const chance = (seed) => { const v = Math.sin(seed * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v); };
+const tones = new Map(); // the same few colours come back every frame: reading them again is slow
+const tone = (h, light, strength, a = 1) => {
+  const key = ((Math.round(h * 120) + 120) % 120) + 121 * (Math.round(light * 50) + 101 * (Math.round(strength * 200) + 101 * Math.round(a * 50)));
+  let made = tones.get(key); if (!made) tones.set(key, made = `oklch(${Math.round(light * 50) / 50} ${Math.round(strength * 200) / 200} ${Math.round(h * 120) * 3} / ${Math.round(a * 50) / 50})`); return made;
+};
+const STEEL = "#dfe6ee", ENERGY = "255 226 150", HURT = "255 92 108", GIVEN = "134 235 190";
+const foodCells = get("food_cells");
+const halves = (r, long) => [r * Math.sqrt(long), r / Math.sqrt(long)];
+const edgeAt = (r, long, angle) => { const [a, b] = halves(r, long); return a * b / Math.hypot(b * Math.cos(angle), a * Math.sin(angle)); };
+
+// one piece of a limb. Nothing says what it is for: broad ones look like blades and narrow ones like threads, hard stuff is
+// pale steel, muscle shows as a spine and fat as a warm filling
+function drawLimb(c, f, detail) {
+  const long = c.sizes[f] + 0.06, bend = c.dead ? 0 : c.bend[f], soft = 1 - c.hards[f], lag = -bend * long * 0.4 * soft, wide = 0.05 + (0.1 + 0.2 * c.sizes[f]) * c.widths[f], needle = c.sharps[f] > 0.25;
+  g.save(); g.translate(c.roots[2 * f], c.roots[2 * f + 1]); g.rotate(c.limbs[f]);
+  if (needle) { g.beginPath(); g.moveTo(-0.05, wide * 0.9 + 0.03); g.lineTo(long, 0); g.lineTo(-0.05, -wide * 0.9 - 0.03); g.closePath(); g.fillStyle = c.dead ? "#59616b" : STEEL; g.globalAlpha *= 0.95; g.fill(); g.restore(); return; }
+  g.beginPath(); g.moveTo(-0.05, 0); g.bezierCurveTo(long * 0.3, wide + lag * 0.25, long * 0.8, wide * 1.15 + lag * 0.8, long, lag); g.bezierCurveTo(long * 0.8, -wide * 1.15 + lag * 0.8, long * 0.3, -wide + lag * 0.25, -0.05, 0);
+  g.fillStyle = tone(c.hue, c.light, c.strength, 0.16); g.fill();
+  if (c.hards[f] > 0.3) { g.fillStyle = `rgb(223 230 238 / ${(0.5 * c.hards[f]).toFixed(2)})`; g.fill(); }
+  if (c.fats[f] * c.widths[f] > 0.15 && !c.dead) { g.fillStyle = `rgb(${ENERGY} / ${(0.55 * c.fats[f]).toFixed(2)})`; g.fill(); }
+  g.lineWidth = c.line * 0.8; g.strokeStyle = tone(c.hue, c.light, c.strength, 0.85); g.stroke();
+  if (detail && c.sinews[f] > 0.2) { g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(long * 0.5, lag * 0.35, long * 0.92, lag * 0.9); g.lineWidth = c.line * (0.4 + 0.9 * c.sinews[f] + 1.4 * (c.muscle || 0)); g.strokeStyle = tone(c.hue, c.light, c.strength, 0.5); g.stroke(); }
+  if (c.squirts[f] > 0 && !c.dead) { g.beginPath(); for (const way of [-0.16, 0, 0.16]) { g.moveTo(long + 0.1, way * 0.4); g.lineTo(long + 1.6 - 3 * Math.abs(way), way * 3); } g.lineWidth = c.line; g.strokeStyle = "rgb(190 225 255 / .7)"; g.stroke(); }
+  g.restore();
+}
+function trunkPath(c, grow = 0) { const [a, b] = halves(c.r, c.long); g.beginPath(); g.ellipse(0, 0, a + grow, b + grow, 0, 0, TURN); }
+// the pattern a spore chose to wear: dots, lines along the body, or lines across it
+function drawPattern(c) {
+  const [a, b] = halves(c.r, c.long); g.save(); trunkPath(c); g.clip(); g.fillStyle = g.strokeStyle = tone(c.hue, 0.92, c.strength * 0.5, 0.42); g.lineWidth = c.line * 0.7; g.beginPath();
+  if (c.pattern === 1) { for (let x = -2; x <= 2; x++) for (let y = -1; y <= 1; y++) { const px = (x + (y % 2 ? 0.5 : 0)) * a * 0.42, py = y * b * 0.55; g.moveTo(px + c.r * 0.055, py); g.arc(px, py, c.r * 0.055, 0, 7); } g.fill(); g.beginPath(); }
+  if (c.pattern === 2) for (let q = -3; q <= 3; q++) { g.moveTo(-a, q * b * 0.28); g.lineTo(a, q * b * 0.28); }
+  if (c.pattern === 3) for (let q = -4; q <= 4; q++) { g.moveTo(q * a * 0.23, -b); g.lineTo(q * a * 0.23, b); }
+  g.stroke(); g.restore();
+}
+function drawJaws(c) { // two fine crescents that close on a bite
+  const [a, b] = halves(c.r, c.long), long = 0.22 + 0.24 * Math.sqrt(c.jaw);
+  g.lineWidth = c.line * (0.9 + 0.5 * c.jaw); g.strokeStyle = c.dead ? "#59616b" : STEEL;
+  for (const side of [1, -1]) { g.save(); g.translate(a * 0.93, side * b * 0.3); g.rotate(side * c.gape); g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(long * 0.8, side * long * 0.45, long, -side * long * 0.12); g.stroke(); g.restore(); }
+}
+let needles = new Path2D(); // spikes of every small body, drawn together
+// the same body when it is only a few pixels long: a dash with its limbs, in as few strokes as possible
+function drawSmall(x, y, k, face, c) {
+  const body = tone(c.hue, c.light, c.strength), [a, b] = halves(c.r * k, c.long);
+  const cos = Math.cos(face), sin = Math.sin(face); let any = false; g.beginPath();
+  for (let f = 0; f < F; f++) if (c.sizes[f] > 0.05) {
+    const rx = c.roots[2 * f], ry = c.roots[2 * f + 1], at = face + c.limbs[f], x0 = x + (rx * cos - ry * sin) * k, y0 = y - (rx * sin + ry * cos) * k, x1 = x0 + c.sizes[f] * k * Math.cos(at), y1 = y0 - c.sizes[f] * k * Math.sin(at);
+    if (c.sharps[f] > 0.25) { needles.moveTo(x0, y0); needles.lineTo(x1, y1); } else { any = true; g.moveTo(x0, y0); g.lineTo(x1, y1); }
+  }
+  if (any) { g.lineWidth = 1.1; g.strokeStyle = tone(c.hue, c.light, c.strength, 0.6); g.stroke(); }
+  g.fillStyle = c.hurt > 0.5 ? `rgb(${HURT})` : body; g.beginPath(); g.ellipse(x, y, a, b, -face, 0, TURN); g.fill();
+}
+// c: r, long, hue, energy, resting, dead, left, armour, jaw, gape, seed, limbs (direction of each piece), roots (where it begins), bend, sizes, sharps, widths, sinews, hards, fats, squirts, hurt, wound, muscle, tired, load, pattern, eyes
+function drawCreature(x, y, k, face, c) {
+  c.strength = c.dead ? 0.015 : c.resting ? 0.03 : 0.13; c.light = c.dead ? 0.5 : c.resting ? 0.58 : 0.8 - 0.14 * (c.tired || 0); c.line = Math.max(0.045, 1.1 / k);
+  if (colourBy === "Energy" && !c.dead) c.hue = 0.05 + 0.36 * c.energy;
+  if (k < 4) return drawSmall(x, y, k * c.grown, face, c);
+  const detail = k >= 7, [a, b] = halves(c.r, c.long);
+  g.save(); g.translate(x, y); g.rotate(-face); g.scale(k * c.grown, -k * c.grown); g.lineJoin = g.lineCap = "round";
+  for (let f = 0; f < F; f++) if (c.sizes[f] > 0.05 && (!c.dead || chance(c.seed + f) < c.left)) drawLimb(c, f, detail);
+  drawJaws(c);
+  trunkPath(c); g.fillStyle = "rgb(9 12 17 / .82)"; g.fill();
+  const glass = g.createLinearGradient(-a, 0, a, 0); glass.addColorStop(0, tone(c.hue, c.light, c.strength, 0.06)); glass.addColorStop(1, tone(c.hue, c.light, c.strength, c.dead ? 0.1 : 0.34)); g.fillStyle = glass; g.fill();
+  if (detail && colourBy === "Chosen looks" && c.pattern > 0 && !c.dead) drawPattern(c);
+  if (!c.dead && c.energy > 0.01) { // energy is a filament along the spine: as long and as bright as the reserve is full
+    const half = a * 0.68 * c.energy; g.beginPath(); g.moveTo(-half, 0); g.lineTo(half, 0);
+    g.lineWidth = b * 0.42; g.strokeStyle = `rgb(${ENERGY} / ${0.1 + 0.12 * c.energy})`; g.stroke(); g.lineWidth = Math.max(c.line, b * 0.11); g.strokeStyle = `rgb(${ENERGY} / ${0.55 + 0.45 * c.energy})`; g.stroke();
+  }
+  trunkPath(c); g.lineWidth = c.line * 1.15; g.strokeStyle = tone(c.hue, c.light + 0.06, c.strength, c.resting ? 0.6 : 0.95);
+  if (c.resting) g.setLineDash([0.28, 0.24]); if (c.dead) g.setLineDash([0.1 + 0.9 * c.left, 0.15 + 0.7 * (1 - c.left)]);
+  g.stroke(); g.setLineDash([]);
+  if (c.armour > 0.05) for (let q = 0, lines = Math.ceil(c.armour * 4); q < lines; q++) { // armour: up to four shells, open at the mouth
+    const out = 0.13 + q * 0.13; g.beginPath(); g.ellipse(0, 0, a + out, b + out, 0, 0.5, TURN - 0.5); g.lineWidth = c.line; g.strokeStyle = c.dead ? "rgb(110 120 132 / .5)" : `rgb(190 208 226 / ${0.85 - q * 0.13})`; g.stroke();
+  }
+  if (detail && c.eyes && !c.dead) for (let e = 0; e < c.eyes.length; e += 3) if (c.eyes[e + 2] > 0.5) {
+    const at = c.eyes[e], d = edgeAt(c.r, c.long, at), ex = d * Math.cos(at), ey = d * Math.sin(at);
+    g.fillStyle = c.resting ? "#59616b" : "#ffffff"; g.beginPath(); g.arc(ex, ey, 0.05 + 0.012 * c.eyes[e + 2], 0, 7); g.fill();
+    if (c.chosen && !c.resting) { const far = c.eyes[e + 2] / c.grown; g.fillStyle = "rgb(214 230 246 / .045)"; g.beginPath(); g.moveTo(ex, ey); g.arc(0, 0, far, at - c.eyes[e + 1], at + c.eyes[e + 1]); g.closePath(); g.fill(); }
+  }
+  if (detail && c.load > 0.05) { g.fillStyle = "#9ce3a4"; for (let q = 0, many = Math.min(9, Math.ceil(c.load * 3)); q < many; q++) { const at = Math.PI + (q - (many - 1) / 2) * 0.22, d = edgeAt(c.r, c.long, at) + 0.22; g.beginPath(); g.arc(d * Math.cos(at), d * Math.sin(at), 0.09, 0, 7); g.fill(); } }
+  if (c.wound > 0.01) { // open wounds: red slits across the body, more of them the worse it is
+    g.strokeStyle = `rgb(${HURT})`; g.lineWidth = Math.max(c.line, 0.09); g.beginPath();
+    for (let q = 0, many = Math.min(7, Math.ceil(c.wound * 14)); q < many; q++) { const at = chance(c.seed + q * 3.1) * TURN, d = 0.72; const px = d * a * Math.cos(at), py = d * b * Math.sin(at), tilt = chance(c.seed + q) * 3; g.moveTo(px - 0.16 * Math.cos(tilt), py - 0.16 * Math.sin(tilt)); g.lineTo(px + 0.16 * Math.cos(tilt), py + 0.16 * Math.sin(tilt)); }
+    g.stroke();
+  }
+  if (c.hurt > 0) { trunkPath(c); g.fillStyle = `rgb(${HURT} / ${0.35 * c.hurt})`; g.fill(); }
+  g.restore();
+}
+
+// ---- rocks: smooth shapes with contour lines, like a chart of the sea bed ----
+const rocks = (() => {
+  if (!rec.rocks) return null;
+  const bits = Uint8Array.from(atob(rec.rocks), (c) => c.charCodeAt(0)), solid = (x, y) => { const i = ((y + NY) % NY) * NX + (x + NX) % NX; return bits[i >> 3] >> (7 - (i & 7)) & 1; };
+  if (!bits.some((b) => b)) return null;
+  let depth = Float32Array.from({ length: NX * NY }, (_, i) => solid(i % NX, Math.floor(i / NX)));
+  for (let pass = 0; pass < 3; pass++) { const next = new Float32Array(NX * NY); for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++) { let s = 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) s += depth[((y + a + NY) % NY) * NX + (x + b + NX) % NX]; next[y * NX + x] = s / 9; } depth = next; }
+  const inland = new Float32Array(NX * NY); // steps to the nearest water, for the contours
+  for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++) { let d = 0; if (solid(x, y)) { d = 9; for (let a = -8; a <= 8; a++) for (let b = -8; b <= 8; b++) if (!solid(x + a, y + b)) d = Math.min(d, Math.hypot(a, b)); } inland[y * NX + x] = d; }
+  const S = 6, c = document.createElement("canvas"); c.width = NX * S; c.height = NY * S; const k = c.getContext("2d"), img = k.createImageData(c.width, c.height), wrap = (v, n) => ((v % n) + n) % n;
+  const at = (field, fx, fy) => { const x0 = Math.floor(fx), y0 = Math.floor(fy), u = fx - x0, v = fy - y0, p = (x, y) => field[wrap(y, NY) * NX + wrap(x, NX)]; return (p(x0, y0) * (1 - u) + p(x0 + 1, y0) * u) * (1 - v) + (p(x0, y0 + 1) * (1 - u) + p(x0 + 1, y0 + 1) * u) * v; };
+  for (let py = 0; py < c.height; py++) for (let px = 0; px < c.width; px++) {
+    const fx = (px + 0.5) / S - 0.5, fy = NY - 0.5 - (py + 0.5) / S, d = at(depth, fx, fy), o = (py * c.width + px) * 4; if (d < 0.38) continue;
+    const cover = Math.min(1, (d - 0.42) * 12), h = at(inland, fx, fy), line = d < 0.58 ? 1 : Math.max(0, 1 - Math.abs(((h / 2.4) % 1) - 0.5) * 2 * 5 + 0) * 0.34;
+    img.data[o] = 21 + 66 * line; img.data[o + 1] = 27 + 76 * line; img.data[o + 2] = 36 + 88 * line; img.data[o + 3] = 255 * Math.max(0, cover);
+  }
+  k.putImageData(img, 0, 0); return c;
+})();
+
+// ---- the current: fine streaks carried by the real flow ----
+const flowX = get("flow_x"), flowY = get("flow_y"), flowScale = rec.arrays.flow_x.scale / 127;
+const streaks = Array.from({ length: 900 }, (_, i) => ({ x: chance(i + 0.1) * NX, y: chance(i + 0.7) * NY, life: chance(i + 0.4) * 160 }));
+let streakClock = 0;
+function drawCurrent(t, u) {
+  const now = t + u, passed = now - streakClock; streakClock = now; const each = t > 0 ? steps[t] - steps[t - 1] : 16, move = passed > 0 && passed < 4 ? passed * each : 0;
+  const at = (x, y) => t * ROWS * COLS + ((Math.floor(y / blockY) % ROWS + ROWS) % ROWS) * COLS + (Math.floor(x / blockX) % COLS + COLS) % COLS;
+  g.beginPath(); const long = 170;
+  for (const s of streaks) {
+    const j = at(s.x, s.y), vx = flowX[j] * flowScale, vy = flowY[j] * flowScale; s.x += vx * move; s.y += vy * move; s.life -= passed > 0 && passed < 4 ? passed : 0;
+    if (s.life < 0 || (vx === 0 && vy === 0)) { s.x = Math.random() * NX; s.y = Math.random() * NY; s.life = 60 + Math.random() * 120; continue; }
+    s.x = (s.x + NX) % NX; s.y = (s.y + NY) % NY;
+    copies(s.x, s.y, 20, (x, y) => { g.moveTo(x, y); g.lineTo(x - vx * long * view.scale, y + vy * long * view.scale); });
+  }
+  g.lineWidth = Math.min(1.4, 0.7 + view.scale * 0.03); g.strokeStyle = "rgb(150 184 214 / .2)"; g.stroke();
+}
+
+// ---- what bodies do to each other, as light moving between them ----
+const LINGER = 7;
+const lingering = (t, u, k) => (t + u - k) / (LINGER + 1);
+function pulse(from, to, colour, progress) { // a point of light running along a hairline
+  const dx = nearer(to.x - from.x, NX), dy = nearer(to.y - from.y, NY); if (Math.hypot(dx, dy) > 9) return;
+  copies(from.x, from.y, 60, (x, y) => {
+    const ex = x + dx * view.scale, ey = y - dy * view.scale, h = Math.min(1, progress * 1.25), l = Math.max(0, h - 0.4), fade = 1 - progress;
+    g.lineWidth = Math.max(0.8, view.scale * 0.05); g.strokeStyle = `rgb(${colour} / ${0.3 * fade})`; g.beginPath(); g.moveTo(x, y); g.lineTo(ex, ey); g.stroke();
+    g.lineWidth = Math.max(1.4, view.scale * 0.13); g.strokeStyle = `rgb(${colour} / ${fade})`; g.beginPath(); g.moveTo(x + (ex - x) * l, y + (ey - y) * l); g.lineTo(x + (ex - x) * h, y + (ey - y) * h); g.stroke();
+  });
+}
+const tipOf = (t, p, i, f) => { const a = p.heading + p.limbs[f], d = finSize[(t * N + i) * F + f], x = p.roots[2 * f], y = p.roots[2 * f + 1], cos = Math.cos(p.heading), sin = Math.sin(p.heading); return { x: p.x + x * cos - y * sin + d * Math.cos(a), y: p.y + x * sin + y * cos + d * Math.sin(a), a }; };
+// who is hurt right now, and where spikes are stuck in: worked out from the bodies, as the simulation does
+function wounds(t, poses) {
+  const hurt = new Float32Array(N), holes = [];
+  for (let k = Math.max(0, t - 3); k <= t; k++) for (let i = 0; i < N; i++) { const j = k * N + i, o = mouthOn[j]; if (state[j] && mouthful[j] > NOTICED && id[t * N + o] === id[k * N + o]) hurt[o] = Math.max(hurt[o], 1 - (t - k) / 4); }
+  for (let i = 0; i < N; i++) {
+    const j = t * N + i; if (!state[j] || stabbing[j] <= 0) continue;
+    for (let f = 0; f < F; f++) if (finSize[j * F + f] > 0.05 && sharp[j * F + f] > 0.1) {
+      const tip = tipOf(t, poses[i], i, f);
+      for (let o = 0; o < N; o++) if (o !== i && poses[o]) { const dx = nearer(tip.x - poses[o].x, NX), dy = nearer(tip.y - poses[o].y, NY); if (Math.hypot(dx, dy) < edgeAt(radius[t * N + o], stretch[t * N + o], Math.atan2(dy, dx) - poses[o].heading)) { hurt[o] = 1; holes.push({ ...tip, seed: id[j] * 7 + f }); } }
+    }
+  }
+  return { hurt, holes };
+}
+let woundsKept = null, woundsStep = -1;
+function woundsAt(t, poses) { if (woundsStep !== steps[t]) { woundsStep = steps[t]; woundsKept = wounds(t, poses); } return woundsKept; } // the bodies barely move within a frame
+function drawBlood(t) { // a wounded spore leaves a red thread behind it, fading in four steps so that each is one stroke
+  const long = view.scale < 4 ? 10 : 26; g.lineWidth = Math.max(0.8, view.scale * 0.07);
+  for (let shade = 0; shade < 4; shade++) {
+    g.beginPath(); const first = Math.max(1, t - Math.round(long * (shade + 1) / 4) + 1), last = t - Math.round(long * shade / 4);
+    for (let i = 0; i < N; i++) if (state[t * N + i]) for (let k = first; k <= last; k++) {
+      const j = k * N + i; if (wound[j] < 0.03 || !state[j - N] || id[j - N] !== id[t * N + i]) continue;
+      const dx = nearer(position[2 * j] - position[2 * (j - N)], NX), dy = nearer(position[2 * j + 1] - position[2 * (j - N) + 1], NY);
+      copies(position[2 * j], position[2 * j + 1], 10, (x, y) => { g.moveTo(x - dx * view.scale, y + dy * view.scale); g.lineTo(x, y); });
+    }
+    g.strokeStyle = `rgb(${HURT} / ${0.55 - shade * 0.13})`; g.stroke();
+  }
+}
+function drawMarkers(t) { // for the whole-world view, where bodies are too small to see what they do
+  for (let i = 0; i < N; i++) {
+    const j = t * N + i; if (!state[j]) continue;
+    const colour = stabbing[j] > NOTICED / 4 || mouthful[j] > NOTICED ? `rgb(${HURT})` : mouthful[j] < -NOTICED ? `rgb(${GIVEN})` : scavenged[j] > FEAST ? "#e2a0b0" : null;
+    if (colour) copies(position[2 * j], position[2 * j + 1], 20, (x, y) => { const s = Math.max(6, view.scale * 2); g.strokeStyle = colour; g.lineWidth = 1.4; g.beginPath(); g.moveTo(x - s, y - s - 3); g.lineTo(x + s, y - s - 3); g.stroke(); });
+  }
+}
+
+// close up, food is drawn as crumbs. Each stands for a third of a full cell of food at that spot, so they thin out exactly
+// where food is eaten; one eaten by a spore on top of it is pulled into its mouth
+const CRUMBS = 3, crumb = Array.from({ length: NX * NY * CRUMBS }, (_, i) => [chance(i + 0.5) - 0.5, chance(i * 1.7 + 9) - 0.5, (i % CRUMBS + 0.05 + 0.9 * chance(i * 2.3 + 4)) / CRUMBS]);
+function drawFood(t, u, poses) {
+  const now = t * NX * NY, next = (t + 1 < T ? t + 1 : t) * NX * NY, k = view.scale, wrap = (v, n) => ((v % n) + n) % n;
+  const cell = (x, y) => wrap(y, NY) * NX + wrap(x, NX), eaten = new Map();
+  for (let i = 0; i < N; i++) {
+    const p = poses[i]; if (!p) continue; const r = radius[t * N + i] + 0.7, cx = Math.round(p.x), cy = Math.round(p.y);
+    for (let y = cy - 2; y <= cy + 2; y++) for (let x = cx - 2; x <= cx + 2; x++) if (Math.hypot(x - p.x, y - p.y) < r) eaten.set(cell(x, y), i);
+  }
+  const low = Math.floor(NY - 0.5 - view.y0 - H / k) - 1, high = Math.ceil(NY - 0.5 - view.y0) + 1, pulled = [];
+  for (const shade of [0, 1]) {
+    g.fillStyle = shade ? "rgb(150 232 168 / .8)" : "rgb(98 190 140 / .6)"; g.beginPath();
+    for (let y = low; y <= high; y++) for (let x = Math.floor(view.x0) - 1; x <= view.x0 + W / k + 1; x++) {
+      const c = cell(x, y), a = foodCells[now + c] / 127, b = foodCells[next + c] / 127; if (a < 0.02 && b < 0.02) continue;
+      for (let q = 0; q < CRUMBS; q++) {
+        const [ox, oy, least] = crumb[c * CRUMBS + q]; if ((q + c) % 2 !== shade) continue;
+        if (a > least && b <= least && eaten.has(c)) { pulled.push([x + ox, y + oy, least, eaten.get(c)]); continue; }
+        if ((u < 0.5 ? a : b) <= least) continue;
+        const px = sx(x + ox), py = sy(y + oy), size = k * (0.05 + 0.05 * least); g.moveTo(px + size, py); g.arc(px, py, size, 0, 7);
+      }
+    }
+    g.fill();
+  }
+  g.fillStyle = "#d8f7a8"; g.beginPath();
+  for (const [x, y, least, i] of pulled) {
+    const p = poses[i], r = radius[t * N + i], mx = p.x + r * Math.cos(p.heading), my = p.y + r * Math.sin(p.heading), go = u * u;
+    const px = sx(x + nearer(mx - x, NX) * go), py = sy(y + nearer(my - y, NY) * go), size = k * (0.09 + 0.09 * least) * (1 - 0.5 * go); g.moveTo(px + size, py); g.arc(px, py, size, 0, 7);
+  }
+  g.fill();
+}
+
+let painted = ""; // which moment and layer the water picture holds
+function paintWater(t, close) {
+  const d = pixels.data, data = FIELDS[field].data, colours = lut[field], start = t * ROWS * COLS, meat = FIELDS.Carcasses.data, food = field === "Food", fade = food ? (close ? 0.3 : 0.75) : 1;
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+    const c = colours[data[start + y * COLS + x] + 128], o = ((ROWS - 1 - y) * COLS + x) * 4, a = food ? Math.min(0.55, Math.max(0, meat[start + y * COLS + x]) / 127 * 0.8) : 0; // rotting matter clouds the water
+    const sun = food ? Math.max(0, FIELDS.Sunlight.data[start + y * COLS + x]) / 127 * 0.16 : 0; // a warm glow where food grows
+    for (let q = 0; q < 3; q++) { const v = BG[q] + (c[q] - BG[q]) * fade; d[o + q] = v + (MURK[q] - v) * a + [255, 214, 120][q] * sun; }
+    d[o + 3] = 255;
+  }
+  tctx.putImageData(pixels, 0, 0);
+}
+const creature = (j, p) => ({ r: radius[j], long: stretch[j], wound: wound[j], muscle: muscle[j], tired: tired[j], load: load[j], eyes: eyes.subarray(j * E, (j + 1) * E), hue: colourBy === "Family" ? hue[j] : shownHue[j], pattern: pattern[j], energy: energy[j], resting: state[j] === 1, dead: false, left: 1, armour: armour[j], jaw: jaw[j], seed: id[j],
+  limbs: p.limbs, roots: p.roots, bend: p.bend, sizes: finSize.subarray(j * F, (j + 1) * F), ...tissue(j) });
+function shortTrails(t) { // everyone's last few moves, as one stroke
+  g.beginPath(); const back = Math.max(0, t - 8);
+  for (let i = 0; i < N; i++) {
+    if (state[t * N + i] !== 2 || !state[back * N + i] || id[back * N + i] !== id[t * N + i]) continue;
+    for (let k = back; k <= t; k += 2) {
+      const x = position[at(k, i)], y = position[at(k, i) + 1], jumped = k > back && (Math.abs(x - position[at(k - 2, i)]) > NX / 2 || Math.abs(y - position[at(k - 2, i) + 1]) > NY / 2);
+      if (k === back || jumped) g.moveTo(sx(x), sy(y)); else g.lineTo(sx(x), sy(y));
+    }
+  }
+  g.globalAlpha = 0.3; g.lineWidth = 1; g.stroke(); g.globalAlpha = 1;
+}
+
+let rocksSmall = null;
+function copyRocks() {
+  const w = NX * view.scale, h = NY * view.scale;
+  if (camera.zoom === 1) { // scaled down once, not on every frame
+    if (!rocksSmall || rocksSmall.width !== world.width) { rocksSmall = document.createElement("canvas"); rocksSmall.width = world.width; rocksSmall.height = world.height; const k = rocksSmall.getContext("2d"); k.imageSmoothingQuality = "high"; k.drawImage(rocks, 0, 0, world.width, world.height); }
+    g.drawImage(rocksSmall, 0, 0, W, H); return;
+  }
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const x = (i * NX - view.x0) * view.scale, y = (j * NY - view.y0) * view.scale; if (x < W && y < H && x + w > 0 && y + h > 0) g.drawImage(rocks, x, y, w, h); }
+}
+function drawWorld(t, u) {
+  placeCamera(t, u); const close = view.scale >= 7;
+  g.fillStyle = `rgb(${BG})`; g.fillRect(0, 0, W, H);
+  if (FIELDS[field]) {
+    const wanted = `${steps[t]}/${field}/${close}`;
+    if (painted !== wanted) { painted = wanted; paintWater(t, close); }
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "medium";
+    const w = NX * view.scale, h = NY * view.scale;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const x = (i * NX - view.x0) * view.scale, y = (j * NY - view.y0) * view.scale; if (x < W && y < H && x + w > 0 && y + h > 0) g.drawImage(tile, x, y, w + 0.5, h + 0.5); }
+  }
+  g.lineCap = "round";
+  if ($("trails").checked) {
+    g.strokeStyle = "#c9ced6"; if (!close && camera.zoom === 1) shortTrails(t);
+    if (present(t)) { g.strokeStyle = "#eceef1"; trail(t, picked, 120, 1.5, 0.6); }
+  }
+  const k = Math.max(view.scale, 2.6), clock = t + u, margin = k * 5;
+  const poses = Array.from({ length: N }, (_, i) => state[t * N + i] ? pose(t, u, i) : null), { hurt, holes } = woundsAt(t, poses);
+  if (field === "Food" && close) drawFood(t, u, poses);
+  drawCurrent(t, u); if (rocks) copyRocks(); drawBlood(t);
+  for (const r of remains) {
+    const at = t - r.start; if (at < 0 || at >= r.path.length) continue; const [x, y, left] = r.path[at];
+    copies(x, y, margin, (px, py) => { g.globalAlpha = Math.min(1, left * 1.6); drawCreature(px, py, k, r.heading + at * 0.004 * (chance(r.seed) - 0.5), { r: r.radius, long: r.stretch, hue: colourBy === "Family" ? r.hue : r.shown, pattern: r.pattern, energy: 0, dead: true, left, armour: r.armour, jaw: r.jaw, gape: 0.5, phase: r.seed, stretch: 0, seed: r.seed, limbs: r.limbs, roots: r.roots, sizes: r.sizes, sharps: r.sharps, widths: r.widths, sinews: r.sinews, hards: r.hards, fats: r.fats, squirts: r.squirts, grown: 1, hurt: 0 }); g.globalAlpha = 1; });
+  }
+  for (let i = 0; i < N; i++) {
+    const p = poses[i], j = t * N + i; if (!p) continue;
+    // a child buds off small and fills out over its first moments
+    let since = 14; for (let b = 0; b < 14 && t - b >= 1; b++) if (!state[j - b * N - N] || id[j - b * N - N] !== id[j]) { since = b + u; break; }
+    const biting = mouthful[j] > NOTICED, eating = biting || scavenged[j] > FEAST;
+    copies(p.x, p.y, margin, (x, y) => {
+      if (hurt[i] > 0.9) { x += Math.sin(clock * 9 + i) * k * 0.06; y += Math.cos(clock * 11 + i) * k * 0.06; } // flinch
+      drawCreature(x, y, k, p.heading, { ...creature(j, p), chosen: i === picked && present(t), gape: eating ? 0.35 + 0.35 * Math.sin(clock * 2.4) : mouthful[j] < -NOTICED ? 0.7 : 0.2, grown: 0.35 + 0.65 * Math.min(1, since / 14), hurt: hurt[i] * 0.8 });
+    });
+  }
+  g.lineWidth = 0.9; g.strokeStyle = STEEL; g.stroke(needles); needles = new Path2D();
+  for (let q = Math.max(0, t - LINGER); q <= t; q++) for (let i = 0; i < N; i++) {
+    const j = q * N + i, o = mouthOn[j]; if (!state[j] || Math.abs(mouthful[j]) < NOTICED || !poses[i] || !poses[o] || id[t * N + i] !== id[j] || id[t * N + o] !== id[q * N + o] || (q % 2 && q !== t)) continue;
+    const a = poses[i], mouth = { x: a.x + radius[j] * Math.cos(a.heading), y: a.y + radius[j] * Math.sin(a.heading) };
+    if (mouthful[j] > 0) pulse(poses[o], mouth, ENERGY, lingering(t, u, q)); else pulse(mouth, poses[o], GIVEN, lingering(t, u, q));
+  }
+  for (const h of holes) copies(h.x, h.y, 20, (x, y) => { // where a spike goes in: a few fine sparks along its line
+    g.strokeStyle = "rgb(255 255 255 / .9)"; g.lineWidth = Math.max(0.8, view.scale * 0.05); g.beginPath();
+    for (let q = 0; q < 5; q++) { const a = -h.a + (chance(h.seed + q + Math.floor(clock * 3)) - 0.5) * 2.2, near = view.scale * 0.2, far = view.scale * (0.45 + 0.6 * chance(h.seed + q * 2 + Math.floor(clock * 3))); g.moveTo(x + near * Math.cos(a), y + near * Math.sin(a)); g.lineTo(x + far * Math.cos(a), y + far * Math.sin(a)); }
+    g.stroke(); });
+  if ($("contacts").checked) drawMarkers(t);
+  if (hovered >= 0 && poses[hovered] && !(hovered === picked && present(t))) copies(poses[hovered].x, poses[hovered].y, 40, (x, y) => { g.strokeStyle = "rgba(236,238,241,.45)"; g.lineWidth = 1.2; g.beginPath(); g.arc(x, y, Math.max(9, view.scale * (radius[t * N + hovered] + 1.6)), 0, 7); g.stroke(); });
+  if (present(t)) { const p = poses[picked]; copies(p.x, p.y, 40, (x, y) => { // corner brackets, not a ring, so the body stays clear
+    const d = Math.max(9, view.scale * (radius[t * N + picked] + 2.4)), c = d * 0.35; g.strokeStyle = "rgba(236,238,241,.75)"; g.lineWidth = 1.5; g.beginPath();
+    for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { g.moveTo(x + a * d, y + b * (d - c)); g.lineTo(x + a * d, y + b * d); g.lineTo(x + a * (d - c), y + b * d); } g.stroke(); }); }
+}
+
+let press = null, hovered = -1;
+world.addEventListener("wheel", (e) => { e.preventDefault(); zoomBy(Math.exp(-e.deltaY * 0.0015), e.offsetX, e.offsetY); }, { passive: false });
+world.onpointerdown = (e) => { press = { x: e.offsetX, y: e.offsetY, moved: false }; world.setPointerCapture(e.pointerId); };
+world.onpointermove = (e) => {
+  if (!press) { const over = under(e.offsetX, e.offsetY); if (over !== hovered) { hovered = over; world.style.cursor = over >= 0 ? "pointer" : "grab"; dirty = true; } return; }
+  const dx = e.offsetX - press.x, dy = e.offsetY - press.y; if (!press.moved && Math.hypot(dx, dy) < 5) return;
+  if (!press.moved && following) $("follow").click();
+  press = { x: e.offsetX, y: e.offsetY, moved: true }; if (camera.zoom > 1) { camera.x -= dx / view.scale; camera.y += dy / view.scale; dirty = true; }
+};
+world.onpointercancel = () => { press = null; };
+world.onpointerup = (e) => {
+  const clicked = press && !press.moved; press = null; if (!clicked) return;
+  const found = under(e.offsetX, e.offsetY); if (found >= 0) select(shown().t, found);
+};
+world.onpointerleave = () => { hovered = -1; dirty = true; };
+// the spore a click here would select: the nearest one, even if the pointer is a little way off it
+function under(px, py) {
+  const { t, u } = shown(); let best = Math.max(40, view.scale * 3), found = -1;
+  if (t >= 0) for (let i = 0; i < N; i++) if (state[t * N + i]) { const p = pose(t, u, i); copies(p.x, p.y, 40, (x, y) => { const d = Math.hypot(x - px, y - py); if (d < best) { best = d; found = i; } }); }
+  return found;
+}
+// when the followed spore dies, stay a moment with its body and then move on to the nearest living one
+let lostSince = 0;
+function keepFollowing(t, now) {
+  if (!following || !playing || present(t)) { lostSince = 0; return; }
+  if (!lostSince) { lostSince = now; return; }
+  if (now - lostSince < 2500) return;
+  let best = Infinity, found = -1;
+  for (let i = 0; i < N; i++) if (state[t * N + i]) { const d = Math.hypot(nearer(position[2 * (t * N + i)] - camera.x, NX), nearer(position[2 * (t * N + i) + 1] - camera.y, NY)); if (d < best) { best = d; found = i; } }
+  lostSince = 0; if (found >= 0) select(t, found);
+}
+$("closer").onclick = () => zoomBy(1.6); $("wider").onclick = () => zoomBy(1 / 1.6);
+$("whole").onclick = () => { if (following) $("follow").click(); camera.zoom = 1; dirty = true; };
+
+// ---- charts: value over the run, a line at the current frame, click to jump there ----
+const charts = [];
+function chart(host, label, value, format, top, colour = "#8ec5f0") {
+  const box = document.createElement("div"); box.className = "chart";
+  box.innerHTML = "<div><span></span><b></b></div><canvas style='cursor:pointer'></canvas>"; box.querySelector("span").textContent = label;
+  $(host).append(box);
+  const c = { canvas: box.querySelector("canvas"), out: box.querySelector("b"), value, format, top, colour, hover: null };
+  const toFrame = (e) => Math.max(0, Math.min(T - 1, Math.round(e.offsetX / c.canvas.clientWidth * (T - 1))));
+  c.canvas.onpointermove = (e) => { c.hover = toFrame(e); dirty = true; };
+  c.canvas.onpointerleave = () => { c.hover = null; dirty = true; };
+  c.canvas.onclick = (e) => { setPlaying(false); seek(toFrame(e)); };
+  charts.push(c);
+}
+const percent = (v) => Math.round(v * 100) + "%", whole = (v) => String(Math.round(v));
+chart("everyone", "Spores alive", (t) => alive[t], whole, null);
+chart("everyone", "Average energy", (t) => meanEnergy[t], percent, 1);
+chart("everyone", "Average generation", (t) => meanGeneration[t], (v) => v.toFixed(1), null);
+chart("everyone", "Eating carcasses right now", (t) => feasts[t], whole, null, "#e2a0b0");
+chart("everyone", "Biting right now", (t) => bites[t], whole, null, "#ff5c6c");
+chart("everyone", "Giving right now", (t) => gifts[t], whole, null, "#86ebbe");
+
+function drawChart(c, t) {
+  const k = c.canvas.getContext("2d"), w = c.canvas.clientWidth, h = 56, now = c.hover ?? t;
+  let top = c.top; if (top === null) { top = 1e-9; for (let i = 0; i < T; i++) top = Math.max(top, c.value(i) || 0); }
+  const x = (i) => i / Math.max(1, T - 1) * w, y = (v) => h - 5 - v / top * (h - 10);
+  k.clearRect(0, 0, w, h);
+  k.strokeStyle = "rgba(236,238,241,.24)"; k.lineWidth = 1; k.beginPath(); k.moveTo(0, y(0)); k.lineTo(w, y(0)); k.stroke();
+  k.strokeStyle = c.colour; k.lineWidth = 1.5; k.lineJoin = "round"; k.beginPath(); for (let i = 0; i < T; i++) { const v = c.value(i); if (!Number.isNaN(v)) k.lineTo(x(i), y(v)); } k.stroke();
+  k.strokeStyle = "rgba(236,238,241,.5)"; k.lineWidth = 1; k.beginPath(); k.moveTo(x(now), 0); k.lineTo(x(now), h); k.stroke();
+  if (Number.isNaN(c.value(now))) { c.out.textContent = "not alive"; return; }
+  k.fillStyle = c.colour; k.beginPath(); k.arc(x(now), y(c.value(now)), 3, 0, 7); k.fill();
+  c.out.textContent = (c.hover === null ? "" : `step ${steps[now]}: `) + c.format(c.value(now));
+}
+
+// ---- the selected spore: what it is doing, what it wants, how it has fared, and what it is made of ----
+const RULES = rec.rules, SPAN = 480, RECENT = 6; // most frames in its graphs; frames over which "now" is judged, so the words do not flicker
+const digits = (v) => v.toLocaleString("en", { maximumSignificantDigits: 2 }), steady = (v) => Math.round(v).toLocaleString("en"), plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const same = (t, i) => t > 0 && state[(t - 1) * N + i] > 0 && id[(t - 1) * N + i] === id[t * N + i]; // the same spore was here one frame ago
+// how thick the plant food under it was, 0 to 1, from how much it ate since the last frame
+function grazed(t, i) {
+  if (!same(t, i)) return 0; const j = t * N + i, decisions = Math.max(1, (steps[t] - steps[t - 1]) / RULES.steps_per_decision);
+  return (eaten[j] - eaten[j - N]) / (RULES.bite * RULES.steps_per_decision * Math.PI * radius[j] ** 2 * decisions);
+}
+// its speed through the water, not over the ground, in cells per 100 steps: ahead, and in any direction
+function swimming(t, i) {
+  if (!same(t, i)) return { ahead: 0, speed: 0 }; const j = t * N + i, passed = Math.max(1, steps[t] - steps[t - 1]), x = position[2 * j], y = position[2 * j + 1];
+  const c = (t * ROWS + (Math.floor((y + 0.5) / blockY) + ROWS) % ROWS) * COLS + (Math.floor((x + 0.5) / blockX) + COLS) % COLS;
+  const vx = nearer(x - position[2 * (j - N)], NX) / passed - flowX[c] * flowScale, vy = nearer(y - position[2 * (j - N) + 1], NY) / passed - flowY[c] * flowScale;
+  return { ahead: 100 * (vx * Math.cos(heading[j]) + vy * Math.sin(heading[j])), speed: 100 * Math.hypot(vx, vy) };
+}
+const ACTS = [["Resting", "#6d7986"], ["Fighting", "#ff5c6c"], ["Under attack", "#ff9f5a"], ["Giving energy", "#86ebbe"], ["Eating a carcass", "#e2a0b0"], ["Eating food", "#4fb477"], ["Swimming", "#8ec5f0"], ["Drifting", "#3b5168"]];
+const MOVING = 0.2, GRAZING = 0.03, FRESH = 1e-4; // cells per 100 steps through the water, thickness of food, and new wound that count
+const struckAt = (t, i) => same(t, i) && wound[t * N + i] > wound[(t - 1) * N + i] + FRESH;
+function act(t, i) {
+  const j = t * N + i; if (state[j] === 1) return 0;
+  if (stabbing[j] > NOTICED / 4 || mouthful[j] > NOTICED) return 1;
+  if (struckAt(t, i)) return 2;
+  if (mouthful[j] < -NOTICED) return 3;
+  if (scavenged[j] > FEAST) return 4;
+  if (grazed(t, i) > GRAZING) return 5;
+  return swimming(t, i).speed > MOVING ? 6 : 7;
+}
+const placeOf = (t, who) => { for (let i = 0; i < N; i++) if (state[t * N + i] && id[t * N + i] === who) return i; return -1; };
+const lastAlive = (t) => { while (t >= 0 && !present(t)) t--; return t; };
+// whom the spike tips of spore i are in
+function stabbed(t, i) {
+  const j = t * N + i, found = new Set(); if (stabbing[j] <= 0) return found;
+  const p = pose(t, 0, i);
+  for (let f = 0; f < F; f++) if (finSize[j * F + f] > 0.05 && sharp[j * F + f] > 0.1) {
+    const tip = tipOf(t, p, i, f);
+    for (let o = 0; o < N; o++) if (o !== i && state[t * N + o]) { const q = t * N + o, dx = nearer(tip.x - position[2 * q], NX), dy = nearer(tip.y - position[2 * q + 1], NY); if (Math.hypot(dx, dy) < edgeAt(radius[q], stretch[q], Math.atan2(dy, dx) - heading[q])) found.add(o); }
+  }
+  return found;
+}
+
+// text with links to other spores. It is only rebuilt when it changes, or a link could vanish under the pointer
+const link = (who) => ({ who });
+function say(host, parts) {
+  const key = JSON.stringify(parts); if (host.said === key) return; host.said = key;
+  host.replaceChildren(...parts.map((part) => { if (typeof part === "string") return part; const b = document.createElement("button"); b.className = "spore"; b.dataset.who = part.who; b.textContent = `spore ${part.who + 1}`; return b; }));
+}
+function goTo(e) { const b = e.target.closest("[data-who]"); if (!b) return; const t = Math.floor(frame), i = placeOf(t, +b.dataset.who); if (i >= 0) select(t, i); }
+$("inspector").addEventListener("pointerdown", goTo);
+$("inspector").addEventListener("click", (e) => { if (e.detail === 0) goTo(e); }); // from the keyboard
+const list = (items) => items.flatMap((item, q) => [...(q === 0 ? [] : [q === items.length - 1 ? " and " : ", "]), item]);
+
+function doing(t, i) {
+  const j = t * N + i, said = [], bitten = new Map(), given = new Set(), by = new Set(), fed = new Set(), struck = new Set(), strikers = new Set();
+  let stabs = false, hurt = false;
+  if (state[j] === 1) said.push(`Out of energy. It drifts, soaks up food that passes, and wakes at ${percent(RULES.wake_energy)} energy. Without that it dies in ${steady(Math.max(0, RULES.rest_limit - resting[j]))} steps. `);
+  for (let k = t; k > Math.max(-1, t - RECENT) && id[k * N + i] === id[j] && state[k * N + i]; k--) {
+    const q = k * N + i, other = k * N + mouthOn[q], struckNow = struckAt(k, i); hurt ||= struckNow;
+    if (mouthful[q] > NOTICED) bitten.set(id[other], state[other] === 1); if (mouthful[q] < -NOTICED) given.add(id[other]);
+    if (stabbing[q] > NOTICED / 4) { stabs = true; for (const o of stabbed(k, i)) struck.add(id[k * N + o]); }
+    for (let o = 0; o < N; o++) {
+      const p = k * N + o; if (!state[p] || o === i) continue;
+      if (mouthOn[p] === i && mouthful[p] > NOTICED) by.add(id[p]); if (mouthOn[p] === i && mouthful[p] < -NOTICED) fed.add(id[p]);
+      if (struckNow && stabbing[p] > 0 && stabbed(k, o).has(i)) strikers.add(id[p]);
+    }
+  }
+  const names = (some) => list([...some.keys()].sort((a, b) => a - b).slice(0, 3).map(link));
+  if (stabs) said.push(...(struck.size ? ["Stabbing ", ...names(struck), ". "] : ["Stabbing with a sharp tip. "]));
+  if (bitten.size) said.push("Biting ", ...names(bitten), [...bitten.values()].some(Boolean) ? ", which is resting and cannot fight back. " : ". ");
+  if (strikers.size) said.push("Being stabbed by ", ...names(strikers), ". ");
+  if (by.size) said.push("Being bitten by ", ...names(by), ". ");
+  if (hurt && !strikers.size && !by.size) said.push("Taking new wounds. ");
+  if (given.size) said.push("Giving energy to ", ...names(given), ". ");
+  if (fed.size) said.push("Being fed by ", ...names(fed), ". ");
+  if (scavenged[j] > FEAST) said.push("Eating a carcass. ");
+  const food = grazed(t, i); if (food > GRAZING) said.push(food > 0.5 ? "Eating from thick food. " : food > 0.15 ? "Eating from patchy food. " : "Picking at thin food. ");
+  if (state[j] === 2) {
+    let ahead = 0, speed = 0, n = 0; for (let k = t; k > Math.max(0, t - RECENT) && same(k, i); k--, n++) { const s = swimming(k, i); ahead += s.ahead; speed += s.speed; }
+    if (n) said.push(speed / n <= MOVING ? "Barely moving through the water." : ahead > 0.6 * speed ? "Swimming forwards." : ahead < -0.6 * speed ? "Swimming backwards." : "Moving sideways or turning.");
+  }
+  return said;
+}
+
+const WISH = Object.fromEntries(rec.actions.map((name, a) => [name, a])), WISHES = rec.actions.length;
+function wants(t, i) {
+  const j = t * N + i; if (state[j] === 1) return ["nothing. It does not think while resting."];
+  let n = 0; const mean = new Float32Array(WISHES); // over the last few frames
+  for (let k = t; k > Math.max(-1, t - RECENT) && id[k * N + i] === id[j] && state[k * N + i] === 2; k--, n++) for (let a = 0; a < WISHES; a++) mean[a] += wishes[(k * N + i) * WISHES + a];
+  const wish = (name) => name in WISH && n ? mean[WISH[name]] / n : 0, said = [], some = 0.1;
+  if (wish("Mouth") > some) said.push("bite whatever reaches its mouth"); if (wish("Mouth") < -some) said.push("give energy to whatever reaches its mouth");
+  if (wish("Grab") > some) said.push("hold on to what it touches");
+  if (wish("Carry") > some) said.push("store some of its food instead of eating it"); if (wish("Carry") < -some && load[j] > 0.02) said.push("drop the food it carries");
+  if (wish("Scent") > some) said.push("release scent");
+  if (wish("Divide") > 0) {
+    const short = []; if (energy[j] < RULES.birth_energy) short.push(`${percent(RULES.birth_energy)} energy`); if (grown[j] < RULES.birth_growth) short.push(`to be ${percent(RULES.birth_growth)} grown`);
+    said.push(short.length ? `split in two (which needs ${short.join(" and ")})` : "split in two, and it can");
+  }
+  return [(said.length ? list(said).join("") : "only move") + "."];
+}
+
+// ---- graphs of its last moments, all on the same stretch of time ----
+let probe = null; // frame under the pointer
+const full = (j) => Math.min(1, load[j] / Math.max(1e-9, RULES.load_size * Math.PI * radius[j] ** 2));
+const VITALS = [
+  ["Energy", (t, i) => energy[t * N + i], "#ffe296", percent, 1, "Its reserve. It rests at 0 and wastes food at 100%."],
+  ["Wounds", (t, i) => wound[t * N + i], "#ff5c6c", percent, 1, `The energy it will take to heal, as a share of a full reserve. It dies above ${percent(RULES.lethal_wound)}.`],
+  ["Tiredness", (t, i) => tired[t * N + i], "#ff9f5a", percent, 1, "Weakens its strokes. Builds up when sprinting and wears off when it eases off."],
+  ["Muscle", (t, i) => muscle[t * N + i], "#c3a6ff", percent, 1, "Grows with effort and fades without it. Makes its limbs beat faster."],
+  ["Growth", (t, i) => grown[t * N + i], "#4fb477", percent, 1, "How much of its full body it has built."],
+  ["Load", (t, i) => full(t * N + i), "#9ce3a4", percent, 1, "Food it is carrying, as a share of what it could carry."],
+  ["Speed", (t, i) => swimming(t, i).speed, "#8ec5f0", (v) => v.toFixed(1), null, "Speed through the water, in cells per 100 steps."],
+].map(([name, value, colour, format, top, why]) => {
+  const row = document.createElement("div"); row.className = "vital"; row.title = why; row.innerHTML = "<span></span><canvas></canvas><b></b>"; row.firstChild.textContent = name; $("vitals").append(row);
+  return { value, colour, format, top, canvas: row.children[1], out: row.children[2] };
+});
+const strip = $("strip"), stretchShown = (t) => Math.max(0, t - SPAN + 1), spanOf = (t) => Math.max(120, Math.min(SPAN, t + 1)); // a young page zooms in on what it has
+for (const canvas of [strip, ...VITALS.map((v) => v.canvas)]) {
+  const over = (e) => { const t = Math.floor(frame); return Math.min(t, stretchShown(t) + Math.max(0, Math.floor(e.offsetX / canvas.clientWidth * spanOf(t)))); };
+  canvas.onpointermove = (e) => { probe = over(e); dirty = true; paneled = -1; };
+  canvas.onpointerleave = () => { probe = null; dirty = true; paneled = -1; };
+  canvas.onclick = (e) => { const t = over(e); probe = null; setPlaying(false); seek(t); };
+}
+function drawVitals(t) {
+  const first = stretchShown(t), now = probe !== null && probe <= t && present(probe) ? probe : lastAlive(t), across = (canvas, q) => (q - first + 0.5) / spanOf(t) * canvas.clientWidth;
+  for (const v of VITALS) {
+    const k = v.canvas.getContext("2d"), w = v.canvas.clientWidth, h = 26, values = []; k.clearRect(0, 0, w, h);
+    for (let q = first; q <= t; q++) values.push(present(q) ? v.value(q, picked) : NaN);
+    const top = v.top ?? Math.max(1, ...values.filter((x) => !Number.isNaN(x))), y = (x) => h - 2 - Math.min(1, Math.max(0, x / top)) * (h - 5);
+    k.strokeStyle = "rgba(190,210,232,.13)"; k.lineWidth = 1; k.beginPath(); k.moveTo(0, h - 1.5); k.lineTo(w, h - 1.5); k.stroke();
+    k.strokeStyle = v.colour; k.lineWidth = 1.4; k.lineJoin = "round"; k.beginPath(); let pen = false;
+    values.forEach((x, q) => { const alive = !Number.isNaN(x); if (alive) k[pen ? "lineTo" : "moveTo"](across(v.canvas, first + q), y(x)); pen = alive; }); k.stroke();
+    if (now < first) { v.out.textContent = "–"; continue; }
+    const x = v.value(now, picked);
+    if (probe !== null) { k.strokeStyle = "rgba(236,238,241,.4)"; k.lineWidth = 1; k.beginPath(); k.moveTo(across(v.canvas, now), 0); k.lineTo(across(v.canvas, now), h); k.stroke(); }
+    k.fillStyle = v.colour; k.beginPath(); k.arc(Math.min(w - 2.5, across(v.canvas, now)), y(x), 2.5, 0, 7); k.fill(); v.out.textContent = v.format(x);
+  }
+  // one colour for the main thing it did in each frame, and the share of each below
+  const k = strip.getContext("2d"), w = strip.clientWidth, spent = new Map(); let lived = 0; k.clearRect(0, 0, w, 12);
+  for (let q = first; q <= t; q++) if (present(q)) { const a = act(q, picked); lived++; spent.set(a, (spent.get(a) || 0) + 1); k.fillStyle = ACTS[a][1]; k.fillRect((q - first) / spanOf(t) * w, 0, w / spanOf(t) + 0.6, 12); }
+  if (probe !== null && now >= first) { k.fillStyle = "#fff"; k.fillRect(across(strip, now), 0, 1, 12); }
+  const shares = [...spent].filter(([, n]) => n / lived >= 0.01).sort((a, b) => b[1] - a[1]).map(([a, n]) => [a, percent(n / lived)]), key = JSON.stringify(shares);
+  if ($("shares").said !== key) { $("shares").said = key; $("shares").replaceChildren(...shares.map(([a, share]) => { const s = document.createElement("span"), dot = document.createElement("i"); dot.style.background = ACTS[a][1]; s.append(dot, `${ACTS[a][0]} ${share}`); return s; })); }
+}
+
+// ---- tabs ----
+const TABS = ["Wants", "Body", "Senses", "Family", "Brain"];
+function remember(key, value) { try { if (value === undefined) return localStorage.getItem(key); localStorage.setItem(key, value); } catch { /* not allowed here */ } return null; } // the page reloads for each new world
+let tab = TABS.includes(remember("sporeling-tab")) ? remember("sporeling-tab") : "Wants";
+function showTab() { for (const name of TABS) $("tab-" + name).hidden = name !== tab; if (tab === "Brain") fit($("brain"), BRAIN_HIGH); paneled = -1; wiresKey = ""; dirty = true; }
+choices($("tabs"), TABS, tab, (name) => { tab = name; remember("sporeling-tab", name); showTab(); });
+function facts(host, rows) { // rows of [name, parts]
+  const names = JSON.stringify(rows.map((r) => r[0]));
+  if (host.names !== names) { host.names = names; host.replaceChildren(...rows.flatMap(([name]) => { const dt = document.createElement("dt"); dt.textContent = name; return [dt, document.createElement("dd")]; })); }
+  rows.forEach(([, parts], q) => say(host.children[2 * q + 1], parts));
+}
+function bars(host, rows) { // rows of [name, value from -1 to 1, what below 0 means, what above 0 means]
+  const names = JSON.stringify(rows.map((r) => [r[0], r[2], r[3]]));
+  if (host.names !== names) { host.names = names; host.replaceChildren(...rows.map(([name, , less, more]) => { const row = document.createElement("div"); row.className = "bar"; row.innerHTML = "<span></span><small></small><div><i></i></div><small></small>"; row.children[0].textContent = name; row.children[1].textContent = less; row.children[3].textContent = more; return row; })); }
+  rows.forEach(([, v], q) => { const bar = host.children[q].children[2].firstChild.style, size = Math.min(1, Math.abs(v)) * 50; bar.width = size + "%"; bar.left = (v < 0 ? 50 - size : 50) + "%"; bar.background = `rgb(${v < 0 ? BLUE : ORANGE})`; });
+}
+const SIDES = ["ahead", "front left", "left", "back left", "behind", "back right", "right", "front right"], side = (angle) => SIDES[((Math.round(angle / (Math.PI / 4)) % 8) + 8) % 8];
+const limbOf = (a) => { const found = /^Nerve (\d+)$/.exec(rec.actions[a]); return found ? found[1] - 1 : -1; };
+const piecesOf = (j) => [...Array(F).keys()].filter((f) => finSize[j * F + f] > 0.05), wired = (j, n) => piecesOf(j).filter((f) => nerve[j * F + f] === n);
+const lacks = (j, a) => limbOf(a) >= 0 && !wired(j, limbOf(a)).length; // nothing hangs on this nerve
+const actionName = (j, a) => limbOf(a) < 0 ? rec.actions[a] : lacks(j, a) ? "Loose nerve" : `Nerve ${limbOf(a) + 1}: ${plural(wired(j, limbOf(a)).length, "piece")}`;
+const MEANS = { Scent: ["", "release"], Mouth: ["give", "bite"], Divide: ["wait", "split"], Grab: ["", "hold"], Carry: ["drop", "store"], Steer: ["one way", "other way"] };
+const missing = () => live ? "What it felt is only kept from the moment you selected it. Let the world play to see it." : "Recordings do not keep what a spore felt.";
+const PANES = {
+  Wants(t, j) {
+    bars($("wishes"), rec.actions.flatMap((name, a) => {
+      if (lacks(j, a)) return [];
+      return [[actionName(j, a), wishes[j * WISHES + a], ...(limbOf(a) >= 0 ? ["back", "ahead"] : MEANS[name] || ["", ""])]];
+    }));
+    say($("wishnote"), [`What its brain asks for next. Each piece asks for its own effort, and a nerve beats all its pieces with their average. The two sides of its bar are the two rowing directions: back, and ahead. Every action also gets a random variation of about ±${digits(explore[j])}, less for a nerve with several pieces, which is how it tries new things.`]);
+  },
+  Body(t, j) {
+    const limbs = piecesOf(j), sum = (value) => limbs.reduce((q, f) => q + value(j * F + f), 0), total = sum((q) => finSize[q]), share = (track) => percent(sum((q) => finSize[q] * track[q]) / total), points = limbs.filter((f) => sharp[j * F + f] > 0.1).length, changed = Math.abs(nearer(shownHue[j] - hue[j], 1)) > 0.08;
+    facts($("tab-Body"), [
+      ["Size now", [`${(2 * radius[j] * Math.sqrt(stretch[j])).toFixed(1)} × ${(2 * radius[j] / Math.sqrt(stretch[j])).toFixed(1)} cells, ${percent(grown[j])} grown`]],
+      ["Limbs", [limbs.length ? `${plural(limbs.length, "piece")}, ${total.toFixed(1)} cells in all` : "None"]],
+      ["Made of", [limbs.length ? `${share(sinew)} muscle, ${share(hard)} hard stuff, ${share(fat)} fat` : "Nothing"]], ["Sharp tips", [points ? `${points}` : "None"]],
+      ["Jaw", [`${jaw[j].toFixed(1)}× the strength of an ordinary one`]], ["Armour", [armour[j] < 0.005 ? "None" : `Stops ${percent(armour[j])} of each bite and stab`]],
+      ["Skin", [`${["Plain", "Spots", "Stripes", "Bands"][pattern[j]] ?? "Unknown pattern"}, ${changed ? "in a colour it chose" : "in its birth colour"}`]],
+    ]);
+  },
+  Senses(t, j, mind) {
+    const strong = [...noses.subarray(j * NOSES, (j + 1) * NOSES)].filter((v) => v > 0.05), rows = [["Noses", [strong.length ? `${strong.length}, with strengths ${strong.map(percent).join(", ")}` : "None"]]];
+    const felt = (name) => { const s = rec.senses.indexOf(name); return mind && s >= 0 ? mind[4 + s] : 0; };
+    for (let e = 0; e < E; e += 3) {
+      const far = eyes[j * E + e + 2], n = e / 3 + 1, eye = (what) => felt(`Eye ${n} ${what}`); if (far <= 0.5) continue;
+      const said = [`Looks ${side(eyes[j * E + e])}, ${far.toFixed(1)} cells far and ${Math.round(eyes[j * E + e + 1] * 360 / Math.PI)}° wide. `];
+      if (mind && eye("spore") > 0) said.push(`Sees a ${eye("wounded") > 0.1 ? "wounded " : ""}${eye("bulk") > 0.15 ? "bigger" : eye("bulk") < -0.15 ? "smaller" : "similar-sized"} spore ${eye("spore") > 0.6 ? "very close" : eye("spore") > 0.25 ? "nearby" : "at the edge of its sight"}${eye("likeness") > 0.75 ? ", which looks like itself" : ""}${eye("resting") > 0.5 ? ", resting" : ""}${eye("attacking") > 0.5 ? ", attacking" : ""}${eye("carrying") > 0.2 ? ", carrying food" : ""}. `);
+      if (mind && eye("rock") > 0) said.push("Sees rock."); if (mind && eye("spore") <= 0 && eye("rock") <= 0) said.push("Sees nothing.");
+      rows.push([`Eye ${n}`, said]);
+    }
+    facts($("organs"), rows.length > 1 ? rows : [...rows, ["Eyes", ["None"]]]);
+    const plain = ["Food smell level", "Carcass smell level", "Scent level", "Taste of food", "Taste of carcass", "Touch ahead", "Touch left", "At mouth", "Bitten"].filter((name) => rec.senses.includes(name));
+    $("readings").hidden = !mind; if (mind) bars($("readings"), plain.map((name) => [name.replace(" level", "").replace(" ahead", "").replace("Touch left", "Touch, side").replace(/^Taste of (.)(.*)/, (_, a, b) => `${a.toUpperCase()}${b} taste`), felt(name), name === "Touch ahead" ? "behind" : name === "Touch left" ? "right" : "", name === "Touch ahead" ? "ahead" : name === "Touch left" ? "left" : ""]));
+    say($("sensenote"), [mind ? "What it feels. The Brain tab shows every sense." : missing()]);
+  },
+  Family(t, j) {
+    const who = parent[j], kin = (test) => { const some = []; for (let i = 0; i < N; i++) { const q = t * N + i; if (state[q] && id[q] !== pickedId && test(q)) some.push(id[q]); } return some; };
+    const shown = (some) => some.length ? list([...some.slice(0, 8).map(link), ...(some.length > 8 ? [`${some.length - 8} more`] : [])]) : ["None"];
+    facts($("tab-Family"), [
+      ["Generation", [whole(generation[j])]],
+      ["Parent", who < 0 ? ["None in this world"] : placeOf(t, who) >= 0 ? [link(who), ", still alive"] : [`Spore ${who + 1}, dead`]],
+      ["Children", [children[j] ? `${children[j]} so far` : "None yet"]], ["Alive now", shown(kin((q) => parent[q] === pickedId))], ["Siblings alive", who < 0 ? ["None known"] : shown(kin((q) => parent[q] === who))],
+    ]);
+  },
+  Brain(t, j, mind) {
+    facts($("thoughts"), [
+      ["Learning rate", [digits(learnRate[j])]], ["Exploration", [`±${digits(explore[j])} on every action`]],
+      ["Last reward", [mind ? mind[2].toFixed(2) : "Not kept"]], ["Expects", [mind ? `${mind[3].toFixed(2)} in rewards to come` : "Not kept"]],
+    ]);
+    drawBrain(t, j, mind);
+  },
+};
+
+function drawPortrait(t, i) {
+  const k = $("portrait").getContext("2d"), j = t * N + i, p = pose(t, 0, i), size = 92, painter = g; let reach = radius[j] * Math.sqrt(stretch[j]) + 0.6;
+  for (let f = 0; f < F; f++) if (finSize[j * F + f] > 0.05) reach = Math.max(reach, Math.hypot(p.roots[2 * f] + finSize[j * F + f] * Math.cos(p.limbs[f]), p.roots[2 * f + 1] + finSize[j * F + f] * Math.sin(p.limbs[f])));
+  k.clearRect(0, 0, size, size);
+  g = k; try { drawCreature(size / 2, size / 2, (size / 2 - 3) / reach, Math.PI / 2, { ...creature(j, p), dead: !present(Math.floor(frame)), left: 1, grown: 1, hurt: 0, gape: 0.25 }); } finally { g = painter; }
+}
+function drawInspector(t) {
+  const then = lastAlive(t), here = then === t; $("who").textContent = `Spore ${pickedId + 1}`; $("inspector").classList.toggle("gone", !here); $("inspector").style.visibility = "visible";
+  $("who").nextElementSibling.hidden = then < 0; $("tab-" + tab).hidden = then < 0;
+  if (then < 0) { $("act").textContent = "Not alive"; $("dot").style.background = "#59616b"; say($("doing"), ["It was not alive in any moment this page holds up to here. Click another spore."]); say($("wants"), ["nothing."]); $("portrait").getContext("2d").clearRect(0, 0, 92, 92); drawVitals(t); return; }
+  const j = then * N + picked, mind = mindAt(then); drawPortrait(then, picked);
+  $("lived").textContent = `Generation ${generation[j]}, ${steady(age[j])} steps old. Old age would end it at ${steady(lifespan[j])}.`; $("life").style.width = Math.min(100, 100 * age[j] / lifespan[j]) + "%";
+  if (here) {
+    let main = state[j] === 1 ? 0 : 7; if (main) for (let q = then; q > Math.max(-1, then - RECENT) && present(q); q--) main = Math.min(main, act(q, picked) || 7);
+    $("act").textContent = ACTS[main][0]; $("dot").style.background = ACTS[main][1]; say($("doing"), doing(then, picked)); say($("wants"), wants(then, picked));
+  } else {
+    const after = (then + 1) * N + picked, how = state[after] ? "Died" : killed[after] ? "Killed by others" : age[j] + 2 * (steps[then + 1] - steps[then]) >= lifespan[j] ? "Died of old age" : state[j] === 1 ? "Starved" : "Died";
+    $("act").textContent = how; $("dot").style.background = "#59616b"; say($("doing"), [`${steady(steps[t] - steps[then])} steps ago. Everything below is from its last moment.`]); say($("wants"), ["nothing any more."]);
+  }
+  drawVitals(t); PANES[tab](then, j, mind);
+}
+
+// ---- its brain: senses on the left, neurons in the middle, actions on the right, lit by what passes through them now ----
+// a recording keeps every brain at a few moments: use the last one at or before now that belongs to this spore
+const BRAIN_HIGH = 430, wires = document.createElement("canvas"); let wiresKey = "", nodes = [], overNode = null;
+function keptBrain(t) {
+  let best = -1;
+  for (let k = 0; k < KEPT; k++) if (brainIds[k * N + picked] === pickedId && (best < 0 || k * T / KEPT <= t)) best = k;
+  return best;
+}
+$("brain").onpointermove = (e) => { let best = 9, found = null; for (const n of nodes) { const d = Math.hypot(n.x - e.offsetX, n.y - e.offsetY); if (d < best) { best = d; found = n.key; } } if (found !== overNode) { overNode = found; paneled = -1; dirty = true; } };
+$("brain").onpointerleave = () => { overNode = null; paneled = -1; dirty = true; };
+function wire(t, w, h, weight) { // how strongly each dot pushes each other one, drawn afresh about once a second
+  const used = [], dpr = $("brain").width / w, c = wires.getContext("2d");
+  for (let q = 0; q < NEURONS; q++) { let any = false; for (let s = 0; s < SOURCES; s++) any ||= weight(q, s) !== 0; if (any) used.push(q); }
+  nodes = rec.senses.map((name, i) => ({ key: `s${i}`, x: 92, y: 10 + i * (h - 20) / (FELT - 1), from: i, name }));
+  const groups = [...new Set(used.map((q) => Math.floor(q / rec.cluster)))]; // each core cluster is a small ring
+  used.forEach((q) => { const g = Math.floor(q / rec.cluster), a = 2 * Math.PI * (q % rec.cluster) / rec.cluster; nodes.push({ key: `h${q}`, x: w * 0.47 + Math.cos(a) * w * 0.07, y: h * (groups.indexOf(g) + 0.5) / groups.length + Math.sin(a) * h * 0.08, from: FELT + q, to: q, name: `Cluster ${g + 1}, neuron ${q % rec.cluster + 1}` }); });
+  rec.actions.forEach((name, i) => nodes.push({ key: `a${i}`, x: w - 112, y: h * (i + 1) / (WISHES + 1), to: NEURONS + i, name }));
+  const from = new Map(nodes.filter((n) => "from" in n).map((n) => [n.from, n]));
+  wires.width = $("brain").width; wires.height = $("brain").height; c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  for (const b of nodes) if ("to" in b) for (let s = 0; s < SOURCES; s++) {
+    const v = weight(b.to, s); if (Math.abs(v) < 0.02) continue;
+    const a = from.get(s); if (!a || (overNode && a.key !== overNode && b.key !== overNode)) continue;
+    c.strokeStyle = `rgb(${v > 0 ? ORANGE : BLUE})`; c.globalAlpha = Math.min(0.85, Math.abs(v) * (overNode ? 1.4 : 0.35)); c.lineWidth = overNode ? 1.3 : 0.8; c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+  }
+  $("wires").textContent = `${plural(used.length, "core neuron")} in ${plural(groups.length, "cluster")}`;
+}
+function drawBrain(t, j, mind) {
+  const canvas = $("brain"), k = canvas.getContext("2d"), w = canvas.clientWidth, h = BRAIN_HIGH, kept = live ? (brainOf === pickedId ? 0 : -1) : keptBrain(t); if (!w) return;
+  k.clearRect(0, 0, w, h);
+  if (kept < 0) { nodes = []; wiresKey = ""; $("wires").textContent = ""; $("braininfo").textContent = live ? "Its wiring is not here: it was gone by the newest moment of this world." : "This spore lived between the moments at which this recording kept brains."; return; }
+  const base = live ? 0 : (kept * N + picked) * TARGETS * SOURCES, key = `${pickedId}/${live ? Math.floor(t / 24) : kept}/${overNode}/${w}`;
+  if (key !== wiresKey) { wiresKey = key; wire(t, w, h, (to, from) => brains[base + to * SOURCES + from] * brainScale); }
+  k.drawImage(wires, 0, 0, w, h);
+  const signal = (n) => n.key[0] === "a" ? wishes[j * WISHES + n.to - NEURONS] : !mind || state[j] === 1 ? 0 : n.key[0] === "s" ? mind[4 + n.from] : mind[4 + FELT + n.to];
+  const group = (s) => /^Eye \d/.test(s) ? s.slice(0, 5) : s.replace(/ \d+$/, ""), few = overNode === null;
+  k.font = "11px system-ui"; k.textBaseline = "middle"; let start = 0;
+  for (const n of nodes) {
+    const a = n.key[0] === "a" ? n.to - NEURONS : -1, v = a >= 0 && lacks(j, a) ? 0 : signal(n), strong = Math.min(1, Math.abs(v)), small = n.key[0] === "s", dot = small ? 1.4 : 3; k.fillStyle = "#56626f"; k.beginPath(); k.arc(n.x, n.y, dot, 0, 7); k.fill();
+    if (strong > 0.03) { k.fillStyle = `rgb(${(v > 0 ? ORANGE : BLUE).join(" ")} / ${0.35 + 0.65 * strong})`; k.beginPath(); k.arc(n.x, n.y, dot + strong * (small ? 2 : 4), 0, 7); k.fill(); }
+    if (a >= 0) { k.textAlign = "left"; k.fillStyle = n.key === overNode ? "#fff" : lacks(j, a) ? "#56626f" : "#c3cbd4"; k.fillText(actionName(j, a), n.x + 11, n.y); }
+    // senses come in groups; label the bigger groups, and any single one under the pointer
+    if (small && (n.from === FELT - 1 || group(rec.senses[n.from + 1]) !== group(n.name))) { if (few && n.from - start >= 2) { k.textAlign = "right"; k.fillStyle = "#93a0ae"; k.fillText(group(n.name), n.x - 8, (nodes[start].y + n.y) / 2); } start = n.from + 1; }
+    if (small && n.key === overNode) { k.textAlign = "right"; k.fillStyle = "#fff"; k.fillText(n.name, n.x - 8, n.y, n.x - 10); }
+  }
+  const over = nodes.find((n) => n.key === overNode), known = over && (mind || over.key[0] === "a");
+  $("braininfo").textContent = over ? `${over.key[0] === "a" ? actionName(j, over.to - NEURONS) : over.name}${known ? `: ${signal(over).toFixed(2)}` : ""}. Only its own lines are drawn.` : `${mind ? "Each dot swells with its signal." : missing()} A line shows how strongly one dot pushes another at the moment, through every path between them: orange raises it, blue lowers it. Every eye, nose and piece goes through a small shared network first. Point at a dot to follow its lines.`;
+}
+
+function drawPanels(t) { drawInspector(t); for (const c of charts) drawChart(c, t); }
+
+// ---- live mode: the page asks for each frame, which sets the pace of the world while it plays ----
+const TRACKS = [...["Food", "Carcasses", "Food smell", "Swirl", "Speed", "Scent", "Sunlight", "Carcass smell"].map((n) => [FIELDS[n].data, ROWS * COLS]), [flowX, ROWS * COLS], [flowY, ROWS * COLS], [foodCells, NX * NY],
+  [steps, 1], ...TRACK_NAMES.map((n, i) => [tracks[i], rec.arrays[n].shape.slice(1).reduce((p, q) => p * q, 1)])];
+let waiting = false;
+function comeBack() { setTimeout(() => fetch("/", { method: "GET" }).then((reply) => { if (reply.ok) location.reload(); else comeBack(); }, comeBack), 4000); }
+if (live) $("clock").textContent = "Getting this world ready…";
+async function fetchFrame() {
+  waiting = true;
+  try {
+    const reply = await fetch(`/next?decisions=${Math.max(1, Math.round(rate * 2))}&spore=${picked}${rate === 8 ? "&flat=1" : ""}`);
+    if (!reply.ok) throw new Error(await reply.text());
+    if (+reply.headers.get("X-Round") !== rec.round) { location.reload(); return; } // a new world has begun: its rocks and spores are different
+    const data = await reply.arrayBuffer();
+    if (T === KEEP) {
+      for (const [track, size] of TRACKS) track.copyWithin(0, FORGET * size);
+      for (const track of SUMMARIES) track.copyWithin(0, FORGET);
+      minds.copyWithin(0, FORGET * MIND); forgetRemains();
+      T -= FORGET;
+    }
+    let offset = 0;
+    for (const [track, size] of TRACKS) {
+      track.set(new track.constructor(data, offset, size), T * size);
+      offset += Math.ceil(size * track.BYTES_PER_ELEMENT / 4) * 4;
+    }
+    T++; minds[(T - 1) * MIND] = -1; summarise(T - 1); trackRemains(T - 1); arrive(); if (T === 1) { picked = Math.max(0, state.indexOf(2)); pickedId = id[picked]; await fetchMind(); } else keepMind(new Float32Array(data, offset)); $("scrub").max = T - 1; frame = T - 1; dirty = true;
+  } catch (e) { setPlaying(false); $("note").textContent = "The live world stopped answering. This page will pick it up again when it is back."; comeBack(); }
+  waiting = false;
+}
+// the mind of a spore just selected, in the newest frame this page has
+async function fetchMind() {
+  try { const reply = await fetch(`/mind?spore=${picked}`); if (reply.ok) keepMind(new Float32Array(await reply.arrayBuffer())); } catch { /* fetchFrame deals with a world that stopped */ }
+  paneled = -1; wiresKey = ""; dirty = true;
+}
+
+// ---- loop ----
+// in live mode the picture runs one frame behind, so that it always knows where everything is going next
+let arrived = 0, gap = 60;
+function arrive() { const now = performance.now(); if (arrived) gap += (Math.min(now - arrived, 500) - gap) * 0.2; arrived = now; }
+function shown() {
+  if (live && playing && T > 1 && frame >= T - 1) return { t: T - 2, u: Math.min(1, (performance.now() - arrived) / gap) };
+  const t = Math.floor(frame); return { t, u: frame - t };
+}
+function layout() {
+  W = world.clientWidth; H = W * NY / NX; fit(world, H);
+  for (const c of charts) fit(c.canvas, 56);
+  for (const v of VITALS) fit(v.canvas, 26);
+  fit(strip, 12); fit($("portrait"), 92); if (tab === "Brain") fit($("brain"), BRAIN_HIGH);
+  wiresKey = ""; paneled = -1; dirty = true;
+}
+const FRAMES_PER_SECOND = 24;
+function tick(now) {
+  if (playing && live && frame >= T - 1) { // at the newest frame: ask for another
+    if (!waiting && now - last > 1000 / FRAMES_PER_SECOND) { last = now; fetchFrame(); }
+    dirty = true;
+  } else if (playing) {
+    if (last) frame += (now - last) / 1000 * FRAMES_PER_SECOND * rate;
+    last = now; dirty = true;
+    if (frame >= T - 1) { frame = T - 1; if (!live) setPlaying(false); }
+  }
+  if (dirty && T) {
+    dirty = false; const t = Math.floor(frame);
+    const at = shown(); keepFollowing(at.t, now); drawWorld(at.t, at.u); if (t !== paneled || !playing) { drawPanels(t); paneled = t; } $("scrub").value = t; $("clock").textContent = live ? `Step ${steps[t]}` : `Step ${steps[t]} of ${steps[T - 1]}`;
+  }
+  requestAnimationFrame(tick);
+}
+addEventListener("resize", layout);
+if (remember("sporeling-legend") === "closed") $("legend").open = false;
+$("legend").ontoggle = () => remember("sporeling-legend", $("legend").open ? "open" : "closed");
+drawKey(); showTab(); layout();
+setPlaying(!matchMedia("(prefers-reduced-motion: reduce)").matches);
+requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

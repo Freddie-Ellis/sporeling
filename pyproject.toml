@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sporeling"
+version = "0.1.0"
+description = "A 2D lattice-Boltzmann world whose swimmers learn within a lifetime and evolve across generations"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "jax>=0.12",
+    "numpy>=1.26",
+    "pydantic>=2.13",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+# Linux only (WSL): JAX publishes no CUDA wheels for native Windows.
+gpu = ["jax[cuda12]"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+sporeling = ["*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

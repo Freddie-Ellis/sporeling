@@ -1,0 +1,98 @@
+"""Eyes and noses."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from sporeling.body import N_EYES, N_NERVES, N_SENSORS, Motion, pose
+from sporeling.config import WorldConfig
+from sporeling.contact import find_near
+from sporeling.plan import grow_bodies, random_recipes
+from sporeling.senses import SEEN, SENSES, look_out, tables
+
+CONFIG = WorldConfig(regions_x=1, regions_y=1, nx=64, ny=32).model_copy(update={"n_spores": 2})
+
+
+def view(
+    where: tuple[float, float], eye: tuple[float, float, float] = (0.0, 0.5, 8.0), wall: float | None = None, **other: object
+) -> dict[str, float]:
+    """What spore 0, at (62, 16) facing +x with one eye, sees of spore 1 at `where`. `eye` is place, half-width, range."""
+    body = grow_bodies(random_recipes(jax.random.key(0), 2, CONFIG))
+    one = jnp.zeros((2, N_EYES)).at[0, 0]
+    body = body._replace(
+        radius=jnp.array([1.0, 1.5]),
+        length=jnp.ones(2),
+        eye_place=one.set(eye[0]),
+        eye_width=jnp.full((2, N_EYES), eye[1]),
+        eye_range=one.set(eye[2]),
+    )
+    position = jnp.array([[62.0, 16.0], where])
+    velocity = jnp.array([[0.0, 0.0], other.get("velocity", (0.0, 0.0))])
+    motion = Motion(position, velocity, jnp.zeros(2), jnp.zeros(2), jnp.zeros((2, N_NERVES)), jnp.zeros((2, N_NERVES)), jnp.zeros(2))
+    solid = jnp.zeros((CONFIG.ny, CONFIG.nx))
+    solid = solid if wall is None else solid.at[:, int(wall)].set(1.0).at[:, int(wall) + 1].set(1.0)
+    doing = (
+        jnp.array([False, bool(other.get("attacking", False))]),
+        jnp.array([0.0, float(other.get("wound", 0.0))]),
+        jnp.array([0.0, float(other.get("load", 0.0))]),
+    )
+    awake = jnp.array([True, not other.get("resting", False)])
+    near = find_near(position, jnp.ones(2, dtype=bool), CONFIG)
+    seen = look_out(body, motion, awake, jnp.array([0.2, 0.7]), jnp.zeros((2, 2)), doing, near, solid, CONFIG)
+    return dict(zip(SEEN, np.asarray(seen)[0, 0].tolist(), strict=True))
+
+
+def test_an_eye_sees_only_within_its_cone_and_range_even_across_the_edge() -> None:
+    assert abs(view((2.0, 16.0))["spore"] - 0.5) < 1e-5  # 4 cells away, half its range
+    assert not any(view((62.0, 20.0)).values())  # to the side
+    assert view((62.0, 20.0), eye=(np.pi / 2, 0.5, 8.0))["spore"] > 0  # unless the eye points there
+    assert not any(view((2.0, 16.0), eye=(0.0, 0.5, 3.0)).values())  # too far
+    assert not any(view((2.0, 16.0), eye=(0.0, 0.5, 0.0)).values())  # no eye
+
+
+def test_an_eye_sees_what_the_other_is_like_and_is_doing() -> None:
+    plain = view((2.0, 16.0))
+    np.testing.assert_allclose(plain["likeness"], 0.0, atol=1e-5)  # opposite colour, same pattern
+    assert plain["bulk"] > 0 and not plain["resting"] and not plain["attacking"]
+    busy = view((2.0, 16.0), attacking=True, wound=0.3, load=0.5, velocity=(-0.04, 0.0))
+    assert busy["attacking"] == 1 and busy["wounded"] > 0.5 and busy["carrying"] == 0.5 and busy["approaching"] > 0.5
+    assert view((2.0, 16.0), resting=True)["resting"] == 1
+
+
+def test_rock_hides_what_is_behind_it() -> None:
+    assert view((4.0, 16.0))["spore"] > 0
+    assert view((4.0, 16.0), wall=0)["spore"] == 0
+
+
+def test_an_eye_sees_rock() -> None:
+    assert view((30.0, 5.0))["rock"] == 0
+    assert view((30.0, 5.0), wall=3)["rock"] > 0
+
+
+def test_tables_say_what_each_part_of_the_body_is_and_feels() -> None:
+    n = 40
+    body = grow_bodies(random_recipes(jax.random.key(3), n, CONFIG))
+    nose = body.nose.at[:, 0].set(0.0).at[:, 1].set(1.0)
+    body = body._replace(nose=nose, nose_on=body.nose_on.at[:, 1].set(jnp.where(body.size[:, 0] > 0, 0, -1)), eye_range=body.eye_range.at[:, 0].set(0.0))
+    none = jnp.zeros((n, N_NERVES))
+    motion = Motion(jnp.full((n, 2), 16.0), jnp.zeros((n, 2)), jnp.linspace(0, 6, n), jnp.zeros(n), none + 0.7, none, jnp.zeros(n))
+    felt = jnp.tile(jnp.arange(1.0, len(SENSES) + 1), (n, 1))
+    pieces, eyes, noses, whole = tables(felt, body, motion, CONFIG)
+    missing = np.asarray(body.size == 0)
+    assert missing.any() and not missing.all()
+    assert not np.asarray(pieces)[missing].any() and (np.asarray(pieces)[~missing][:, 0] == 1).all()
+    assert not np.asarray(eyes)[:, 0].any() and not np.asarray(noses)[:, 0].any()
+    assert float(jnp.abs(pieces).max()) <= 1.001
+    np.testing.assert_allclose(np.asarray(pieces)[~missing][:, [9, 10, 11, 14]].sum(axis=1), 1.0, atol=1e-5)
+    # the second nose sits on the tip of the first part, seen from the heading
+    carries = ~missing[:, 0]
+    np.testing.assert_allclose(np.asarray(noses)[carries, 1, 4:], np.asarray(pieces)[carries, 0, 1:3], atol=1e-5)
+    tip = np.asarray(pose(body, motion, CONFIG).tip)[:, 0]
+    np.testing.assert_allclose(np.asarray(pieces)[carries, 0, 1], (tip[:, 0] * np.cos(motion.heading) + tip[:, 1] * np.sin(motion.heading))[carries] / np.linalg.norm(tip, axis=1)[carries], atol=1e-4)
+    # every sense lands in its own place
+    name = lambda value: SENSES[int(value) - 1]  # noqa: E731
+    assert [name(v) for v in noses[0, 1, :4]] == ["Pressure 2", "Food smell 2", "Carcass smell 2", "Scent 2"]
+    seen = np.asarray(eyes)[np.asarray(body.eye_range[:, 1] > 0)]
+    assert not len(seen) or [name(v) for v in seen[0, 1, : len(SEEN)]] == [f"Eye 2 {what}" for what in SEEN]
+    kept = [sense for sense in SENSES if sense[-1] not in "123456" and not sense.startswith("Eye")]
+    assert [name(v) for v in whole[0]] == kept and noses.shape[1] == N_SENSORS
