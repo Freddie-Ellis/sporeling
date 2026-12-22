@@ -93,7 +93,7 @@ LOOK_EVERY: int = 5  # decisions between looks at who is near whom, which take l
 BIRTH_COLUMNS: tuple[str, ...] = (
     "step", "id", "parent", "generation", "neurons", "connections", "trunk_radius", "fin_length", "spike_length", "jaw",
     "armour", "learn_rate", "hue", "region", "trunk_length", "eyes", "nose",
-    "parts", "muscle_length", "fat_length", "joints", "gut", "dark_gut", "soak_length", "glue_length",
+    "parts", "muscle_length", "fat_length", "joints", "gut", "dark_gut", "soak_length", "glue_length", "family",
 )  # fmt: skip
 
 
@@ -155,11 +155,11 @@ def save_founders(founders: Founders, path: Path) -> None:
 def load_founders(path: Path, config: WorldConfig) -> Founders:
     """The spores saved by `save_founders`. Their brains and bodies must have the layout of today's."""
     spores = jax.eval_shape(lambda key: create(key, config), jax.random.key(0)).spores
-    shape = Founders(spores.genes, spores.id)  # a region is one whole number each, like an id
+    shape = Founders(spores.genes, spores.id, spores.family)  # a region is one whole number each, like an id
     with np.load(path) as saved:
         leaves = [jnp.asarray(saved[f"arr_{i}"]) for i in range(len(saved.files))]
     if len(leaves) != len(jax.tree.leaves(shape)):
-        raise ValueError(f"the genes in {path} are from before brains or bodies changed or worlds had regions, and do not fit this world")
+        raise ValueError(f"the genes in {path} are from before brains or bodies changed or families were followed from world to world, and do not fit this one")
     for want, got in zip(jax.tree.leaves(shape), leaves, strict=True):
         if want.shape[1:] != got.shape[1:]:
             raise ValueError(f"the genes in {path} have shape {got.shape[1:]} where this world needs {want.shape[1:]}")
@@ -170,7 +170,7 @@ def longest_lived(world: World, config: WorldConfig) -> Founders:
     """The longest-lived spores of every region of a world, dead or still alive."""
     hall = remember(world.hall, world.spores, world.spores.alive, config, entries=world.hall.score.shape[1])
     home, place = np.nonzero(np.asarray(hall.score) >= 0)
-    return Founders(jax.tree.map(lambda gene: gene[home, place], hall.genes), jnp.asarray(home, jnp.int32))
+    return Founders(jax.tree.map(lambda gene: gene[home, place], hall.genes), jnp.asarray(home, jnp.int32), hall.family[home, place])
 
 
 def crowding(world: World, config: WorldConfig) -> jax.Array:
@@ -293,6 +293,7 @@ def _births(world: World, before: jax.Array, config: WorldConfig) -> tuple[jax.A
         spores.genes.gut[:, 1],
         (body.size * body.soak).sum(axis=1),
         (body.size * body.glue).sum(axis=1),
+        spores.family,
     ]
     return jnp.stack([jnp.asarray(value, jnp.float32) for value in row], axis=1), (spores.id >= before) & (spores.age < world.time)
 

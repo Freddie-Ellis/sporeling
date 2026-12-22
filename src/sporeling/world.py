@@ -6,7 +6,7 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
-from sporeling.body import MAX_RANGE, MAX_WIDTH, N_NERVES, N_PARTS, Body, Motion, direction, extent, half_axes, larder, mass, of_nerve, pose, rim, sharpness, sponge, strain_of, swim, to_nerves
+from sporeling.body import MAX_RANGE, MAX_WIDTH, N_NERVES, N_PARTS, Body, Load, Motion, Pose, Push, direction, extent, half_axes, inertia_of, larder, mass, of_nerve, pose, push_at, rim, sharpness, sponge, strain_of, swim, to_nerves, turned
 from sporeling.brain import ACTIONS, Mind, connections, decide
 from sporeling.config import WorldConfig
 from sporeling.contact import against, bite_and_stab, find_near, hold_on, limbs_apart, push_apart
@@ -17,8 +17,21 @@ from sporeling.lbm import collide, equilibrium, moments, stream
 from sporeling.life import HALL, Founders, Hall, Spores, Tally, die, full_grown, growth, lose_limbs, present_body, region_of, reproduce, reserve, settle, spent_share, stamina_left, stamina_room, toughness
 from sporeling.senses import Tables, feel, look_out, tables
 
+BITE_ANGLES: tuple[float, ...] = (-0.84, -0.42, 0.0, 0.42, 0.84)  # directions from the mouth in which a bite takes carcass, a wedge of 120 degrees
+BITE_RINGS: int = 4  # places along each of them
 DRIFT_STEPS: int = 2  # solver steps between movements of food and smells, which change slowly
 STIRRING_MODES: tuple[tuple[int, int], ...] = ((1, 1), (2, -1), (-1, 2), (0, 2))  # whole waves across a region (x, y)
+
+SPOT_TURNS: tuple[float, ...] = (0.0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0, 2.5, -2.5, 3.14)  # tried in turn if rock is in the way
+
+
+class Suns(NamedTuple):
+    """The sunlit spots, region by region, (regions * suns, ...)."""
+
+    place: jax.Array  # (n, 2)
+    heading: jax.Array  # where it drifts, and where the next one will brighten
+    before: jax.Array  # (n, 2) where the one it took over from is
+    left: jax.Array  # share of the light still there: 1 when a spot starts to hand over, 0 once it has
 
 
 class World(NamedTuple):
@@ -36,7 +49,7 @@ class World(NamedTuple):
     dark_smell: jax.Array  # the same for dark food
     rot: jax.Array  # smell given off by carcasses, wounds and resting spores
     scent: jax.Array  # released by spores
-    suns: jax.Array  # (regions * suns, 3) place and direction of each sunlit spot, region by region
+    suns: Suns
     light: jax.Array  # where food grows, 0 to 1
     solid: jax.Array  # cells of rock
     way_out: jax.Array  # (2, ny, nx) direction out of the rocks
@@ -88,41 +101,66 @@ def _stirring(config: WorldConfig, phase: jax.Array, flow: jax.Array | float = 1
     return velocity * flow, force * flow
 
 
-def _light(suns: jax.Array, depth: jax.Array, config: WorldConfig) -> jax.Array:
-    """Brightness of every cell, 0 to 1, from the round sunlit spots of its own region and `daylight` everywhere.
+def _spot_size(place: jax.Array, depth: jax.Array, config: WorldConfig) -> jax.Array:
+    """Cells from the middle of a spot at each place, (n, 2), to where its light is 60% as strong: broad in shallow water, and small
+    in deep water, where it stands for a vent."""
+    return config.sun_size * (config.deep_spot + (config.shallow_spot - config.deep_spot) * (1 - sample(depth, place)))
 
-    A spot is broad in shallow water and small in deep water, where it stands for a vent.
+
+def _light(suns: Suns, depth: jax.Array, config: WorldConfig) -> jax.Array:
+    """Brightness of every cell, 0 to 1, from the round sunlit spots of its own region and a dim background, brighter the shallower the water.
+
+    A spot that is moving shines at both its places, and the two shares of its light add up to 1.
 
     A spot at the edge of a region shines on across the opposite edge of the same region, as the whole world wraps.
     """
     y, x = jnp.meshgrid(jnp.arange(config.ny), jnp.arange(config.nx), indexing="ij")
     wide, high = region_size(config)
-    own = suns.reshape(-1, config.suns, 3)[region_of(jnp.stack([x, y], axis=-1), config)]  # (ny, nx, suns, 3)
-    dx = (x[..., None] - own[..., 0] + wide / 2) % wide - wide / 2
-    dy = (y[..., None] - own[..., 1] + high / 2) % high - high / 2
-    shallow = 1 - sample(depth, suns[:, :2])
-    width = config.sun_size * (config.deep_spot + (config.shallow_spot - config.deep_spot) * shallow)
-    width = width.reshape(-1, config.suns)[region_of(jnp.stack([x, y], axis=-1), config)]
-    spots = jnp.exp(-(dx**2 + dy**2) / (2 * width**2)).max(axis=-1)
-    return config.daylight + (1 - config.daylight) * spots
+    region = region_of(jnp.stack([x, y], axis=-1), config)
+
+    def shine(place: jax.Array, share: jax.Array) -> jax.Array:
+        """Light of every spot of a cell's region if it were at `place`, (ny, nx, suns)."""
+        middle, size, share = (part.reshape(-1, config.suns, *part.shape[1:])[region] for part in (place, _spot_size(place, depth, config), share))
+        dx = (x[..., None] - middle[..., 0] + wide / 2) % wide - wide / 2
+        dy = (y[..., None] - middle[..., 1] + high / 2) % high - high / 2
+        return share * jnp.exp(-(dx**2 + dy**2) / (2 * size**2))
+
+    spots = (shine(suns.place, 1 - suns.left) + shine(suns.before, suns.left)).max(axis=-1)
+    background = config.daylight * (1 - depth)
+    return background + (1 - background) * config.sun_light * spots
 
 
-def _wander(key: jax.Array, suns: jax.Array, config: WorldConfig) -> jax.Array:
+def _wander(key: jax.Array, suns: Suns, depth: jax.Array, solid: jax.Array, config: WorldConfig) -> Suns:
     """Move every sunlit spot for one decision, in a direction that drifts at random. It never leaves its region.
 
-    Now and then a spot goes out and another lights up somewhere else, so a patch cannot be waited at.
+    Now and then a spot hands over: a new one brightens a little further on in the direction it was drifting, while it fades. So a
+    patch cannot be waited at for ever, but a spore that follows the light, or its food, is led to the next. If there is rock at the
+    new place, the spot turns, as little as it can, to where there is none.
     """
-    keys = jax.random.split(key, 3)
-    heading = suns[:, 2] + config.sun_turn * jax.random.normal(keys[0], (suns.shape[0],))
-    corner, size = _corners(jnp.arange(suns.shape[0]) // config.suns, config), jnp.array(region_size(config), jnp.float32)
-    place = suns[:, :2] - corner + config.sun_speed * config.steps_per_decision * direction(heading)
-    moves = jax.random.uniform(keys[1], (suns.shape[0],)) < 1 / config.spot_stay
-    place = jnp.where(moves[:, None], jax.random.uniform(keys[2], place.shape) * size, place)
-    return jnp.column_stack([corner + place % size, heading])
+    keys = jax.random.split(key)
+    count = suns.heading.shape[0]
+    corner, size = _corners(jnp.arange(count) // config.suns, config), jnp.array(region_size(config), jnp.float32)
+    heading = suns.heading + config.sun_turn * jax.random.normal(keys[0], (count,))
+    step = config.sun_speed * config.steps_per_decision * direction(heading)
+    place, before = (corner + (spot - corner + step) % size for spot in (suns.place, suns.before))
+    left = jnp.maximum(suns.left - config.steps_per_decision / config.spot_fade, 0)
+
+    headings = heading[:, None] + jnp.array(SPOT_TURNS)
+    ahead = place[:, None] + config.spot_hop * _spot_size(place, depth, config)[:, None, None] * direction(headings)
+    ahead = corner[:, None] + (ahead - corner[:, None]) % size
+    free = jnp.argmax(sample(solid, ahead) < 0.5, axis=1)[:, None]
+    # one that is still handing over does not start again
+    moves = (left == 0) & (jax.random.uniform(keys[1], (count,)) < 1 / config.spot_stay)
+    return Suns(
+        place=jnp.where(moves[:, None], jnp.take_along_axis(ahead, free[..., None], axis=1)[:, 0], place),
+        heading=jnp.where(moves, jnp.take_along_axis(headings, free, axis=1)[:, 0], heading),
+        before=jnp.where(moves[:, None], place, before),
+        left=jnp.where(moves, 1.0, left),
+    )
 
 
-def _found(key: jax.Array, founders: Founders, region: jax.Array, config: WorldConfig) -> Genes:
-    """Copies of the founders from each spore's region in turn: the first of each exact, the rest mutated.
+def _found(key: jax.Array, founders: Founders, region: jax.Array, config: WorldConfig) -> tuple[Genes, jax.Array]:
+    """Copies of the founders from each spore's region in turn, the first of each exact, the rest mutated, and the family of each.
 
     A region without founders of its own is settled from all the others.
     """
@@ -131,10 +169,12 @@ def _found(key: jax.Array, founders: Founders, region: jax.Array, config: WorldC
     order, count = jnp.argsort(~ours, axis=1, stable=True), ours.sum(axis=1)
     count = jnp.where(count == 0, founders.home.shape[0], count)[region]
     turn = jnp.arange(n) // regions  # how many places of the same region come before this one
-    copies = jax.tree.map(lambda gene: gene[order[region, turn % count]], founders.genes)
+    source = order[region, turn % count]
+    copies = jax.tree.map(lambda gene: gene[source], founders.genes)
     changed = jax.vmap(mutate, in_axes=(0, 0, None))(jax.random.split(key, n), copies, config)
     exact = turn < count
-    return jax.tree.map(lambda a, b: jnp.where(exact.reshape(-1, *[1] * (a.ndim - 1)), a, b), copies, changed)
+    genes = jax.tree.map(lambda a, b: jnp.where(exact.reshape(-1, *[1] * (a.ndim - 1)), a, b), copies, changed)
+    return genes, founders.family[source]
 
 
 def create(key: jax.Array, config: WorldConfig, founders: Founders | None = None) -> World:
@@ -151,27 +191,32 @@ def create(key: jax.Array, config: WorldConfig, founders: Founders | None = None
     depth, flow = _landscape(keys[0], config), _landscape(jax.random.fold_in(keys[0], 1), config)
     flow = config.calm + (config.fast - config.calm) * flow
     velocity, _ = _stirring(config, phase, flow)
-    places = jax.random.uniform(keys[1], (regions * config.suns, 3)) * jnp.append(size, 2 * jnp.pi)
-    places = places.at[:, :2].add(_corners(jnp.arange(regions * config.suns) // config.suns, config))
-    light = _light(places, depth, config) * ~solid
+    spots = jax.random.uniform(keys[1], (regions * config.suns, 3)) * jnp.append(size, 2 * jnp.pi)
+    lit = spots[:, :2] + _corners(jnp.arange(regions * config.suns) // config.suns, config)
+    suns = Suns(place=lit, heading=spots[:, 2], before=lit, left=jnp.zeros(regions * config.suns))
+    light = _light(suns, depth, config) * ~solid
     food = jnp.minimum(light * config.matter / (2 * light.mean()), 1.0)  # about half the matter starts as food
     here = jnp.arange(n) < config.start_spores
+    if founders is None:
+        genes, family = random_genes(keys[3], n, config), jnp.arange(n, dtype=jnp.int32)
+    else:
+        genes, family = _found(keys[3], founders, region, config)
     spores = settle(
         keys[2],
-        random_genes(keys[3], n, config) if founders is None else _found(keys[3], founders, region, config),
+        genes,
         _corners(region, config) + jax.random.uniform(keys[4], (n, 2)) * size,
         0.0 * here,
         jnp.zeros((), dtype=jnp.int32),
     )
     # a spread of ages, or the founders would all die of old age together
     age = jax.random.randint(keys[5], (n,), 0, config.lifespan // 2 + 1)
-    spores = spores._replace(alive=here, awake=here, age=age, born_at_age=age)
+    spores = spores._replace(alive=here, awake=here, age=age, born_at_age=age, family=family)
     spores = spores._replace(flesh=config.start_growth * full_grown(spores, config) * here)
     spores = spores._replace(energy=config.start_energy * reserve(present_body(spores, config), config) * here)
     nutrients = config.matter - food.mean() - spores.flesh.sum() / food.size
     none = jnp.zeros((), dtype=jnp.int32)
     world = World(
-        f=equilibrium(jnp.ones((config.ny, config.nx)), *(velocity * ~solid)),
+        f=equilibrium(jnp.ones((config.ny, config.nx)), *(config.start_flow * velocity * ~solid)),
         food=food,
         nutrients=jnp.full_like(food, jnp.maximum(nutrients, 0.0)),
         carcass=jnp.zeros_like(food),
@@ -183,7 +228,7 @@ def create(key: jax.Array, config: WorldConfig, founders: Founders | None = None
         dark_smell=jnp.zeros_like(food),
         rot=jnp.zeros_like(food),
         scent=jnp.zeros((config.ny, config.nx)),
-        suns=places,
+        suns=suns,
         light=light,
         solid=solid,
         way_out=way_out,
@@ -191,7 +236,7 @@ def create(key: jax.Array, config: WorldConfig, founders: Founders | None = None
         flow=flow,
         stirring_phase=phase,
         spores=spores,
-        tally=Tally(here.sum(), none, none, none, none, none, jnp.zeros(6)),
+        tally=Tally(here.sum(), family.max() + 1, none, none, none, none, none, jnp.zeros(6)),
         hall=Hall(
             jnp.full((regions, HALL), -1.0),
             jax.tree.map(lambda gene: jnp.resize(gene, (regions, HALL, *gene.shape[1:])), spores.genes),
@@ -324,10 +369,42 @@ def _asked(action: jax.Array, name: str) -> jax.Array:
     return action[:, ACTIONS.index(name)]
 
 
-def _against_built(body: Body, motion: Motion, solid: jax.Array) -> jax.Array:
-    """The way out of built matter for every trunk, longer the more of its edge is in it."""
+def _trunk_on_solid(body: Body, motion: Motion, solid: jax.Array, way_out: jax.Array, built: jax.Array, config: WorldConfig) -> Push:
+    """Push of rock and built matter on every trunk, at each place where its edge is in them."""
     offset, facing, share = rim(body, motion)
-    return -((sample(solid, motion.position[:, None] + offset) * share)[..., None] * facing).sum(axis=1)
+    points = motion.position[:, None] + offset
+    out = jnp.stack([sample(part, points) for part in way_out], axis=-1)
+    push = (sample(solid, points) / points.shape[1])[..., None] * out
+    if config.build_rate > 0:
+        push -= (sample(built, points) * share)[..., None] * facing
+    return push_at(config.rock_push * push, offset)
+
+
+def _limbs_on_solid(body: Body, motion: Motion, limbs: Pose, firm: jax.Array, cling: jax.Array, config: WorldConfig) -> Load:
+    """What the middle and then the tip of every part bear from rock and built matter.
+
+    `firm` is (ny, nx, 3): how solid each cell is and the way out of it. It pushes limbs out, and tips that hold it with glue, as
+    firmly as `cling`, (n, N_PARTS), are slowed to a stop, so a spore can hang on, swing round its hold or pull itself along.
+    """
+    places = jnp.concatenate([limbs.middle, limbs.tip], axis=1)
+    inside = sample(firm, motion.position[:, None] + places) * jnp.tile(body.size > 0, 2)[..., None]
+    heavy, stiff = mass(body)[:, None], inertia_of(body, limbs, config)[:, None]
+    yielding = 1 / heavy + (places**2).sum(axis=-1) / stiff  # how far a push at each place moves that place
+    out = 0.5 * config.rock_push * inside[..., :1] * inside[..., 1:]
+    # many limbs on a light trunk could throw it further than they reach into the rock, so they share the push (see `swim`)
+    out /= 1 + (0.5 * config.rock_push * inside[..., 0] * yielding).sum(axis=1)[:, None, None]
+    hold = 0.3 * heavy * cling
+    hold /= 1 + (hold * yielding[:, N_PARTS:]).sum(axis=1, keepdims=True)
+    speed = motion.velocity[:, None] + motion.spin[:, None, None] * turned(limbs.tip) + limbs.tip_moving
+    stiffness = 0.5 * config.rock_push * inside[..., 0]
+    return Load(out.at[:, N_PARTS:].add(-hold[..., None] * speed), stiffness, jnp.zeros_like(stiffness).at[:, N_PARTS:].set(hold))
+
+
+def _firm(stone: jax.Array, way_out: jax.Array, thick: jax.Array) -> jax.Array:
+    """How solid every cell is, from rock or built matter, and the way out of it, (ny, nx, 3)."""
+    slope = -jnp.stack([jnp.roll(thick, -1, 1) - jnp.roll(thick, 1, 1), jnp.roll(thick, -1, 0) - jnp.roll(thick, 1, 0)]) / 2
+    out = jnp.where(stone > 0, way_out, slope / (jnp.linalg.norm(slope, axis=0) + 0.05))
+    return jnp.concatenate([jnp.maximum(stone, thick)[None], out]).transpose(1, 2, 0)
 
 
 def _move_and_flow(world: World, action: jax.Array, pace: jax.Array, grip: jax.Array, config: WorldConfig) -> tuple[World, jax.Array, jax.Array, jax.Array]:
@@ -353,8 +430,8 @@ def _move_and_flow(world: World, action: jax.Array, pace: jax.Array, grip: jax.A
     given = [DRIFT_STEPS * jnp.maximum(_asked(action, name), 0) for name in ("Fake food", "Fake dark food", "Fake flesh", "Scent")]
     given = [*(config.fake_smell * amount for amount in given[:3]), config.scent_release * given[3]]
     given[2] += flesh_smell
-    limbs = pose(body, spores.motion, config)
-    cling = (grip * (spores.tip_on == config.n_spores)).max(axis=1)
+    cling = grip * (spores.tip_on == config.n_spores)
+    firm, steer = _firm(stone, world.way_out, thick), _asked(action, "Steer")
 
     type Fields = tuple[jax.Array, ...]
 
@@ -391,19 +468,24 @@ def _move_and_flow(world: World, action: jax.Array, pace: jax.Array, grip: jax.A
         f, fields, motion, work, jets, passing = state
         streamed = stream(f, solid)
         _, ux, uy = moments(streamed)
-        contact = push_apart(body, motion.position, motion.heading, near, config)
+        limbs = pose(body, motion, config)
+        pushes = [push_apart(body, motion.position, motion.heading, near, config), _trunk_on_solid(body, motion, stone, world.way_out, thick, config)]
+        loads = [_limbs_on_solid(body, motion, limbs, firm, cling, config)]
         if config.stick_strength > 0:
-            contact += hold_on(body, motion.position, motion.heading, limbs.tip, spores.tip_on, grip, config)
-            contact -= (0.3 * mass(body) * cling)[:, None] * motion.velocity
+            pull, held = hold_on(body, motion.position, motion.heading, limbs.tip, spores.tip_on, grip, config)
+            loads.append(pull)
+            pushes.append(held)
         if config.limb_push > 0:
-            contact += limbs_apart(body, motion.position, motion.heading, limbs, near, config)
-        _, out = _against_rock(body, motion, stone, world.way_out)
-        contact += config.rock_push * out
+            shove, shoved = limbs_apart(body, motion.position, motion.heading, limbs, near, config)
+            loads.append(shove)
+            pushes.append(shoved)
+        load = Load(*(sum(parts) * spores.alive.reshape(-1, *[1] * (parts[0].ndim - 1)) for parts in zip(*loads, strict=True)))
+        pushes.append(push_at(load.force, jnp.concatenate([limbs.middle, limbs.tip], axis=1)))
+        contact = Push(sum(push.force for push in pushes), sum(push.torque for push in pushes))
         force = stirring
         if config.build_rate > 0:
-            contact += config.rock_push * _against_built(body, motion, thick)
             force = force - config.built_drag * thick * jnp.stack([ux, uy])
-        motion, push, done, squirted, passed = swim(body, spores.alive, motion, effort, _asked(action, "Steer"), ux, uy, contact, strength, config)
+        motion, push, done, squirted, passed = swim(body, spores.alive, motion, limbs, effort, steer, ux, uy, contact, load, strength, config)
         fields = jax.lax.cond(number % DRIFT_STEPS == 0, drift, lambda kept, *_: kept, fields, ux, uy, motion.position)
         f = jnp.where(solid, f, collide(streamed, omega, force + push))
         return f, fields, motion, work + done, jets + squirted, passing + passed
@@ -463,6 +545,15 @@ def skin(world: World, passing: jax.Array, config: WorldConfig) -> tuple[jax.Arr
     return jnp.concatenate([points, middles], axis=1), jnp.concatenate([area, nets], axis=1) * world.spores.alive[:, None]
 
 
+def _jaws(body: Body, motion: Motion, lips: jax.Array, config: WorldConfig) -> tuple[jax.Array, jax.Array]:
+    """Places in the wedge in front of each mouth that a bite reaches, (n, k, 2), and the area each stands for."""
+    wide = config.tear_reach / BITE_RINGS
+    far = jnp.repeat((jnp.arange(BITE_RINGS) + 0.5) * wide, len(BITE_ANGLES))
+    way = direction(motion.heading[:, None] + jnp.tile(jnp.array(BITE_ANGLES), BITE_RINGS))
+    area = far * wide * (BITE_ANGLES[1] - BITE_ANGLES[0])
+    return lips[:, None] + far[:, None] * way, jnp.broadcast_to(area, (body.radius.shape[0], area.shape[0]))
+
+
 class Meal(NamedTuple):
     """What each spore ate in one decision, in matter unless it says otherwise."""
 
@@ -474,8 +565,11 @@ class Meal(NamedTuple):
     grown: jax.Array  # body built from all of it
 
 
-def _eat(world: World, passing: jax.Array, pace: jax.Array, config: WorldConfig) -> tuple[World, Meal]:
+def _eat(world: World, passing: jax.Array, pace: jax.Array, bite: jax.Array, config: WorldConfig) -> tuple[World, Meal]:
     """Let every spore eat, for one decision: food at its skin, see `skin`, and carcasses and built matter at its mouth.
+
+    `bite`, 0 to 1, is how hard each chooses to bite. That also tears at carcasses a little way in front of the mouth, much faster than
+    eating without biting. A bite nobody chose does nothing here, so a collapsed spore gets only what its mouth is on.
 
     A share of all it eats builds the body, a small one of food and more of flesh, until it is full-grown. The rest goes straight back
     to the water: what is left of light food partly as waste, which dark food grows from, and all else as nutrients. Building costs more
@@ -493,8 +587,11 @@ def _eat(world: World, passing: jax.Array, pace: jax.Array, config: WorldConfig)
     lips = motion.position + half_axes(body)[0][:, None] * direction(motion.heading)
     around, area = _spread_out(body, motion, lips)
     gulp = config.carcass_bite * steps * (appetite * spores.alive)[:, None] * area
-    carcass, flesh = _take(world.carcass, around, gulp, config)
-    fat, rich = _take(world.fat, around, gulp, config)
+    ahead, wedge = _jaws(body, motion, lips, config)
+    torn = config.carcass_tear * steps * (appetite * bite * body.jaw * spores.alive)[:, None] * wedge
+    reached, pulled = jnp.concatenate([around, ahead], axis=1), jnp.concatenate([gulp, torn], axis=1)
+    carcass, flesh = _take(world.carcass, reached, pulled, config)
+    fat, rich = _take(world.fat, reached, pulled, config)
     built, crumbs = _take(world.built, around, gulp, config)
 
     room = jnp.maximum(full_grown(spores, config) - spores.flesh, 0)
@@ -513,6 +610,12 @@ def _eat(world: World, passing: jax.Array, pace: jax.Array, config: WorldConfig)
         spores=spores._replace(flesh=spores.flesh + grown),
     )
     return world, Meal(light, dark, flesh, crumbs, rich, grown)
+
+
+def choking(world: World, config: WorldConfig) -> jax.Array:
+    """Wound per step that thick scent gives each spore, less the more tolerance it was born with."""
+    thick = jnp.maximum(sample(world.scent, world.spores.motion.position) - config.harm_at, 0)
+    return config.harm * thick * (1 - world.spores.genes.tolerance) * present_body(world.spores, config).radius ** 2 * world.spores.alive
 
 
 def _build(world: World, wish: jax.Array, config: WorldConfig) -> World:
@@ -546,7 +649,7 @@ def _partners(spores: Spores, sticky: jax.Array, config: WorldConfig) -> jax.Arr
 def advance(world: World, config: WorldConfig) -> World:
     """One decision: every awake spore senses, learns and acts, then the world moves on."""
     key, action_key, birth_key, sun_key = jax.random.split(world.key, 4)
-    suns = _wander(sun_key, world.suns, config)
+    suns = _wander(sun_key, world.suns, world.depth, world.solid, config)
     world = world._replace(suns=suns, light=_light(suns, world.depth, config) * ~world.solid * summer(world.time, config))
     spores, genes = world.spores, world.spores.genes
     minds, action = jax.vmap(decide, in_axes=(0, 0, 0, 0, 0, 0, 0, 0, None))(
@@ -575,12 +678,12 @@ def advance(world: World, config: WorldConfig) -> World:
     grip = _hold(world, _asked(action, "Stick"), config)
     held = add_at((config.n_spores + 1,), jnp.where(spores.tip_on < 0, config.n_spores, spores.tip_on), grip)[:-1]
     world, work, jets, passing = _move_and_flow(world._replace(key=key), action, pace, grip, config)
-    world, meal = _eat(world, passing, pace, config)
+    bite = jnp.maximum(_asked(action, "Bite"), 0) * pace
+    world, meal = _eat(world, passing, pace, bite, config)
     eaten, scavenged, rich, built = meal.light + meal.dark, meal.flesh, meal.rich, meal.grown
     if config.build_rate > 0:
         world = _build(world, _asked(action, "Build"), config)
     body, solid, thick = present_body(world.spores, config), world.solid.astype(jnp.float32), solidity(world.built, config)
-    bite = jnp.maximum(_asked(action, "Bite"), 0) * pace
     motion = world.spores.motion
     near = find_near(motion.position, spores.alive, config)
     touch, limbs_torn = bite_and_stab(body, motion, spores.awake, bite, near, config)
@@ -599,8 +702,7 @@ def advance(world: World, config: WorldConfig) -> World:
     rock = -jnp.stack([(out * direction(heading)).sum(axis=1), (out * direction(heading + jnp.pi / 2)).sum(axis=1)], axis=1)
     touch = touch._replace(side=touch.side + rock, held=held)
     look = change_look(spores.look, jnp.stack([_asked(action, "Colour"), _asked(action, "Pattern")], axis=1), spores.awake, config)
-    choking = jnp.maximum(sample(world.scent, motion.position) - config.harm_at, 0) * (1 - genes.tolerance) * body.radius**2
-    touch = touch._replace(torn=touch.torn + config.harm * config.steps_per_decision * choking)
+    touch = touch._replace(torn=touch.torn + config.steps_per_decision * choking(world, config))
 
     strain = strain_of(body, action[:, :N_NERVES])
     area, full = body.radius**2, reserve(body, config)

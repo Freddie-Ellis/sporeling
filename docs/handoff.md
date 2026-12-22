@@ -2,6 +2,7 @@
 
 For whoever picks this up next. Read this, then [laws.md](laws.md) (the rules of the world), the newest entries of
 [site-notes.md](site-notes.md) (findings, including what went wrong) and `CLAUDE.md` (project rules).
+Ideas and leftovers for later are listed in [future.md](future.md).
 
 ## The aim (chosen by Freddie, 21 December 2026)
 
@@ -20,13 +21,44 @@ Armoured brawling taking over is the thing to watch for.
 - It is the source for a later write-up of how the project developed. Mark what was measured, seen by eye or only remembered.
   Full figures still go in `site-notes.md`, and the rules in `laws.md`.
 
+## Joints and muscles (2026-12-22, 21:00)
+
+- **In `src`:** `body.swim` solves all joints of a body together (`body.solve`), with muscles of limited strength, springs, stops and what limbs touch (`body.Load`). `Motion` has `angle` and `rate` per joint, limb genes have
+  `hinge`, and `Body` has `flap` (hairs). Gone: `beat_arm`, `fin_swing`, `give`, `steer_angle`, `body.stroke` and the folding rule. Rules: `laws.md` 4, 7 and 9. Why and figures: `devlog.md`.
+- **Old founders and snapshots do not load.** Start new worlds from random spores (`start=random` in the quick test). No world has been started with these rules.
+- **On the page:** hairs are drawn on the edge that pushes, and the spore card counts the pieces that have them (`recording.TRACKS["flap"]`).
+- **Tests run:** all of test_body, test_contact, test_senses, test_solid, test_history (exact replay) and test_viewer_data, and the closest ones in test_world, test_life and test_ingredients. Not run: the rest.
+- **Not agreed, only proposed:** slower strokes and finer water.
+
+## Touching that can turn a body (2026-12-22, 20:40)
+
+- **In `src`:** contact gives a `body.Push` (force and torque). Limb contacts are forces on the middle and tip of each piece, added up in `world._move_and_flow`, which also charges muscles for them.
+  Rules: `laws.md` 2, 3, 7 and 9. Why and figures: `devlog.md`.
+- Tests: all of test_contact, test_body and the new test_solid, and the tests of test_world and test_ingredients closest to this. Not run: the rest, exact replay,
+  the page with a live world.
+
+## Weaker light, a lasting family limit, biting carcasses (2026-12-22, 19:10)
+
+- **In `src`:** rules in `laws.md` (6, 9 and 14), why and figures in `devlog.md`, scripts and logs in `runs/lights/`.
+  - Light: `suns`, `sun_size`, `sun_light`, `daylight`, `spot_stay`, `spot_fade`, `spot_hop`. The spots are a typed class now (`world.Suns`).
+  - Families: `Spores.family` and `Founders.family` are lines of descent across worlds; `Tally.next_family` numbers new ones. `founders.json` has `largest_family`.
+  - Bite: `carcass_tear`, `tear_reach`. Dark food and carcasses: `energy_per_dark`, `useful_waste`, `carcass_decay`.
+- **Founders and snapshots from before do not load.** The next world starts from random spores by itself.
+- **Watch for:** worlds of random spores dying out early, as the same light now feeds fewer. `sun_light` and `daylight` are the settings to raise.
+- **The family limit only holds at founding:** in world 2 of the live run, family 36 went from 15 of 60 founders to 104 of 120 spores by step 152,000. Its longest arms average 4.0 cells
+  (all spores: 2.0 at the start of world 1, 3.8 then). The last run's first world grew arms as long, so today's changes are not needed to explain them.
+- **Tests:** those closest to the changes passed. Not run: the full suite, exact replay, and four evolved worlds in a row for the family limit (`runs/lights/families.py`).
+- **Live world, stopped at Freddie's request at 19:42 during world 3; saves kept, no world is running:** started from new random spores at 19:08 (`runs/history/20261222-190821-seed0`, log `runs/live.log`). It fell to 64 alive at step 8,000 and was back to 120 by step 32,000.
+  The page was checked by hand: water view, card, zoom, follow, and clicking a living and a dead spore.
+
 ## Ten ingredients and a mix of founders (2026-12-22, 17:00)
 
 - **In `src`, all switched on:** food with the flow, child share, glue, two foods with waste, chemicals, seasons, slowing down, mixed genes, building and solid limbs.
   Design: [ingredients.md](ingredients.md). Rules: `laws.md`. What was tried and the figures: `devlog.md`. `tests/plain.py` lists the settings that switch each one off.
 - **New worlds** are founded by a mix (`founding.py`), saved as `founders.npz` with counts in `founders.json`. It replaces `longest_lived.npz`; `arena-plan.md` still names the old
   file. Settings: `found_alive`, `found_longest`, `found_different`, `family_most`.
-- **A live world was started from new random spores** at about 17:00. Survivors from before today's rules do not fit and are not looked for.
+- **A live world was started from new random spores** at about 17:00. It was restarted a few minutes later to fix the page (see `devlog.md`),
+  founded half from its last snapshot and half from new random spores. Survivors from before today's rules do not fit and are not looked for.
 - **`matter` is now 0.18** (was 0.12). In small worlds of random spores some still die out.
 - **The quick test does not work without `start=random`:** it saves four evolved worlds first, and refuses if one died out. `TODO:` let it refill a dead world from the
   others, or start from a full-size round.
@@ -35,12 +67,31 @@ Armoured brawling taking over is the thing to watch for.
   - **Not rerun on the finished rules:** the other half of test_world, and 8 of the 12 in test_ingredients. They passed before the last settings and the founder mix went in.
   - **Corrected, not rerun:** `test_a_scratched_spore_that_runs_out_of_energy_rests` and `test_the_page_sets_the_pace_and_follows_into_the_next_world`. In the second, two workings-out of
     one mind differed by rounding, so it now allows 1e-4.
+- **Page fixes for the next restart** (a running world keeps the page it started with):
+  - `TODO:` "take in built matter" is shown when the wish to build is negative, but that wish does nothing.
+- **Records to add at the next restart**, so old worlds can be searched:
+  - `TODO:` one line per spore when it dies: steps of birth and death, cause, distance travelled, best speed, food eaten, wounds given, young. Today only births are listed; the rest needs a replay.
+  - `TODO:` the git commit in `run.json`, and whether the law files had changes on top. Today it holds a fingerprint of the laws, which commit `0ecb7db` matches for this run.
 - **Never seen happen in a world, only in a test:** a limb coming off. How often spores use glue, build or mix genes has not been counted.
+
+## The flow view (2026-12-22, 18:10)
+
+- **"Flow speed" is the page's first view:** speed contours, a colour bar and streamlines (`paintFlow`, `traceLines`, `drawLines` in `viewer.html`). Not on the live page until it is restarted.
+- **The flow is sent as shares of `flow_top`**, one number per frame that comes right after `steps`. Multiply by it to get cells per step (`flowScale(t)` in the page).
+- **Tests:** five of the six in test_viewer_data passed. The sixth, about founding the next world, does not touch the page and was not run. Also checked through a live server on the CPU.
+- New worlds now start with slow water (`start_flow`), and the colour scale is fixed at 0 to 2 cells per 100 steps. See `devlog.md`.
+
+## The spore card (2026-12-22, 17:30)
+
+- **Any new rule that changes what a spore is or does also goes on the card**, in the same change. The values it needs go in `recording.TRACKS`, `snapshot_frame` and
+  `TRACK_NAMES` in `viewer.html`, in the same order; the words are in `why`, `doing` and `PANES`.
+- **Not on the live page until it is restarted.** A running world keeps the page it started with. Freddie decides when.
+- Checked on the CPU from a copy of a saved moment, as a recording and through the live server. Why and what changed: `devlog.md`.
 
 ## Moving pays, resting does not (2026-12-22, 15:20)
 
 - **In `src`**, with laws, page wording and tests updated. Why, and all the figures: `docs/devlog.md`. Scripts: `runs/drifting/`.
-  - Strokes cost 40% of what they did, and long, jointed limbs beat slower (`beat_arm`), so a gentle stroke with them is affordable.
+  - Strokes cost 40% of what they did, and long, jointed limbs beat slower (`beat_arm`, since removed), so a gentle stroke with them is affordable.
   - Stamina replaced tiredness: `tired` is now the share of the fast store that is spent. Muscle in limbs makes the store bigger, fat holds energy.
   - Rest has no discount on upkeep, lasts half as long before death (`rest_limit` 4,000), smells like a carcass (`rest_smell`), and is bitten deeper (`rest_tear`).
   - Food in the dark dissolves faster (`food_drift_decay`). A meal gives half as much again (`energy_per_food` 0.12). Half-way guts are better at both foods (`diet_trade` 0.5).

@@ -53,7 +53,7 @@ class Spores(NamedTuple):
     reward: jax.Array  # energy gained less energy spent over the last decision, scaled
     id: jax.Array  # never reused
     parent: jax.Array  # id, or -1 for a spore that drifted in
-    family: jax.Array  # id of the founder it descends from, by its dividing parents
+    family: jax.Array  # number of its line of descent, by its dividing parents: it carries on from world to world, see `Founders`
     generation: jax.Array
     children: jax.Array
 
@@ -71,12 +71,14 @@ class Founders(NamedTuple):
 
     genes: Genes
     home: jax.Array  # region each comes from, and is returned to
+    family: jax.Array  # line of descent each belongs to, which its descendants carry on; unrelated spores each begin a new one
 
 
 class Tally(NamedTuple):
     """Counts since the world began."""
 
     next_id: jax.Array
+    next_family: jax.Array  # number for the next line of descent to begin
     births: jax.Array
     arrivals: jax.Array  # unrelated spores that drifted in because few were left
     killed: jax.Array  # by deep wounds, or bitten to death while resting
@@ -101,6 +103,8 @@ def settle(key: jax.Array, genes: Genes, position: jax.Array, energy: jax.Array,
             beat=jax.random.uniform(keys[1], (n, N_NERVES), maxval=2 * jnp.pi),
             tank=jnp.zeros((n, N_NERVES)),
             bend=zeros,
+            angle=jnp.zeros((n, N_PARTS)),
+            rate=jnp.zeros((n, N_PARTS)),
         ),
         touch=Touch(jnp.zeros((n, 2)), zeros, zeros, whole, zeros, zeros, zeros, zeros, jnp.zeros(n, dtype=bool), zeros, zeros),
         squirting=jnp.zeros((n, N_PARTS), dtype=bool),
@@ -322,7 +326,7 @@ def reproduce(
     new = new._replace(tired=spent_share(jnp.append((stamina * part)[parents], jnp.inf), present_body(new, config), config))
     real = jnp.append(born, arrives)
     ids = tally.next_id + jnp.cumsum(real) - 1
-    new = new._replace(id=ids, family=jnp.append(spores.family[parents], ids[-1]))
+    new = new._replace(id=ids, family=jnp.append(spores.family[parents], tally.next_family))
     # the one that drifts in takes the place after the last child
     slots = jnp.append(places[:BIRTHS], places[jnp.minimum(born.sum(), BIRTHS)])
     slots = jnp.where(real, slots, n)
@@ -337,6 +341,7 @@ def reproduce(
     spores = jax.tree.map(lambda old, fresh: old.at[slots].set(fresh, mode="drop"), spores, new)
     tally = tally._replace(
         next_id=tally.next_id + real.sum(),
+        next_family=tally.next_family + arrives,
         births=tally.births + born.sum(),
         arrivals=tally.arrivals + arrives,
     )

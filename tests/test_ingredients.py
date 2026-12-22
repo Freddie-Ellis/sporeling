@@ -70,7 +70,7 @@ def test_light_food_leaves_waste_and_dark_food_leaves_nutrients() -> None:
     grown = world._replace(spores=world.spores._replace(energy=0 * world.spores.energy))
     for name, other in (("food", "dark_food"), ("dark_food", "food")):
         fed = grown._replace(**{name: jnp.ones_like(world.food), other: jnp.zeros_like(world.food)})
-        after, meal = _eat(fed, STILL + 1.0, ONE, ON)
+        after, meal = _eat(fed, STILL + 1.0, ONE, 0 * ONE, ON)
         got = float((meal.light if name == "food" else meal.dark).sum())
         assert got > 0
         assert float((after.waste - fed.waste).sum()) == pytest.approx(got if name == "food" else 0.0, abs=1e-3)
@@ -86,7 +86,7 @@ def test_dark_food_grows_from_waste_only_in_deep_dark_water() -> None:
     for _ in range(20):
         end = STEP(end)
     assert float(end.dark_food.sum()) > 1 and matter(end) == pytest.approx(matter(start), rel=1e-4)
-    deep, lit = np.asarray(world.depth) > 0.8, np.asarray(world.light) > 0.5
+    deep, lit = np.asarray(world.depth) > 0.8, np.asarray(world.light) > 0.3
     dark_food = np.asarray(end.dark_food)
     assert dark_food[deep & ~lit].mean() > 20 * dark_food[np.asarray(world.depth) < 0.4].mean()
 
@@ -136,7 +136,7 @@ def test_building_uses_up_the_body_and_can_be_eaten() -> None:
     assert float(end.built.sum()) > 0.1 and matter(end) == pytest.approx(matter(start), rel=1e-4)
     np.testing.assert_allclose(end.spores.flesh[:6], ON.build_least * full_grown(end.spores, ON)[:6], rtol=1e-3)  # it stops in time
     hungry = end._replace(built=jnp.ones_like(end.built), spores=end.spores._replace(energy=0 * ONE))
-    after, meal = _eat(hungry, STILL, ONE, ON)
+    after, meal = _eat(hungry, STILL, ONE, 0 * ONE, ON)
     assert (np.asarray(meal.built[:6]) > 0).all() and matter(after) == pytest.approx(matter(hungry), rel=1e-5)
 
 
@@ -163,15 +163,35 @@ def test_the_next_world_is_founded_by_a_mix_and_no_family_takes_over() -> None:
     # one family holds 14 of the 20 living, 6 spores are the last of theirs
     world = world._replace(spores=world.spores._replace(family=jnp.where(jnp.arange(40) < 14, 0, jnp.arange(40))))
     founders, counts = next_founders(world, config, 0)
-    assert counts == {"alive": 8, "longest": 4, "different": 4, "random": 4, "families": counts["families"]} and counts["families"] >= 4
+    assert counts == {"alive": 8, "longest": 4, "different": 4, "random": 4, "families": counts["families"], "largest_family": 5} and counts["families"] >= 4
     hue = np.asarray(world.spores.genes.hue)
     copies = [int(np.flatnonzero(hue == value)[0]) for value in np.asarray(founders.genes.hue[12:16])]
     assert len(set(copies)) == 4  # the different ones are exact copies of different spores
     assert founders.home.shape == (20,)
     alone = world._replace(spores=world.spores._replace(family=jnp.zeros(40, dtype=jnp.int32)))
-    assert next_founders(alone, config, 0)[1] == {"alive": 5, "longest": 0, "different": 0, "random": 15, "families": 1}
+    assert next_founders(alone, config, 0)[1] == {"alive": 5, "longest": 0, "different": 0, "random": 15, "families": 1, "largest_family": 5}
     dead = world._replace(hall=remember(world.hall, world.spores, world.spores.alive, config, 32), spores=world.spores._replace(alive=0 * hue > 0))
     assert next_founders(dead, config, 0)[1]["longest"] == 12
+
+
+def test_a_family_is_followed_from_world_to_world() -> None:
+    """One line wins every world, and still gets no more than its share of the next, while the others keep their numbers."""
+    config = ON.model_copy(update={"n_spores": 40, "start_spores": 20, "family_most": 0.25})
+    make = jax.jit(lambda key, founders: create(key, config, founders))
+    world, seen = create(jax.random.key(0), config), set(range(40))
+    for number in range(4):
+        # 17 of the 20 living are of line 0, wherever in the world its founders were put
+        line = world.spores.family.at[:17].set(0)
+        world = world._replace(spores=world.spores._replace(family=line))
+        founders, counts = next_founders(world, config, number)
+        family = np.asarray(founders.family)
+        assert (family == 0).sum() == 5 == np.bincount(family).max() == counts["largest_family"]
+        strangers = family[-counts["random"] :]
+        assert not seen & set(strangers.tolist()) and len(set(strangers.tolist())) == counts["random"] >= 4
+        seen |= set(family.tolist())
+        world = make(jax.random.key(number + 1), founders)
+        assert np.bincount(np.asarray(world.spores.family)[:20], minlength=1)[0] == 5
+        assert int(world.tally.next_family) == family.max() + 1
 
 
 def test_children_belong_to_the_family_of_the_spore_that_divided() -> None:

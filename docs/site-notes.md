@@ -8,7 +8,7 @@ real result with its source, or labelled as illustrative. Tags: **real** (from a
 
 - **Hero:** the live world, zoomed on one spore, fins beating, with food or swirl behind it. Real; from `live.py` or a
   replay page. The whole viewer is one HTML file with no libraries, so it can be adapted to the site. Status: planned.
-- **"Pick a spore":** click one, see what it is doing and wants, live graphs of its energy, wounds and tiredness, its
+- **"Pick a spore":** click one, see what it is doing and wants, live graphs of its energy, stamina and wounds, its
   body, senses and family, and its brain lit by the signals in it. Exists in the viewer, with a legend of every mark.
 - **"Rewind the world":** any moment of a long run rebuilt exactly from a snapshot, water included.
 - **What didn't work:** see the entries tagged so below.

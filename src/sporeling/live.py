@@ -63,15 +63,14 @@ class Window:
             "food": 1.0,
             "dark_food": 1.0,
             "built": 1.0,
-            "light": 1.0,
+            "light": config.daylight + (1 - config.daylight) * config.sun_light,  # the middle of a spot in shallow water
             "rot": 0.01 * config.carcass_smell,  # about twice what a fresh carcass smells like close by
-            "flow_x": max(3 * config.current, 0.01),
-            "flow_y": max(3 * config.current, 0.01),
+            "flow_x": 1.0,  # a share of the fastest flow, which comes with each frame
+            "flow_y": 1.0,
             "food_cells": 1.0,
             "carcass": 0.3,
             "smell": min(3 * config.matter, 1.0),
             "swirl": max(config.current, 0.01) / 3,  # wakes stay below full colour, so their shape shows
-            "speed": max(2.5 * config.current, 0.01),
             "scent": 10 * config.scent_release,
         }
 
@@ -150,7 +149,7 @@ class Window:
         """
         frame = snapshot_frame(world, self.config, BLOCK)
         parts: list[jax.Array] = []
-        for name in (*FIELDS, "steps", *TRACKS):
+        for name in (*FIELDS, "steps", "flow_top", *TRACKS):
             scale, values = self.scales.get(name), frame[name].reshape(-1)
             if scale is None:
                 parts.append(jax.lax.bitcast_convert_type(values.astype(jnp.float32), jnp.uint8).reshape(-1))

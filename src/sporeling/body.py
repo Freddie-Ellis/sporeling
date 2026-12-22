@@ -1,9 +1,11 @@
 """Bodies: a trunk with limbs of jointed parts, moved only by forces measured from the water around them.
 
 A body has up to N_PARTS parts, each growing on the trunk or on the tip of another part (`plan.py` says how genes lay them
-out). No part has a job. Each is a piece with a length, a width and a tissue, and these laws decide what it does: muscle makes it
-sweep, width gives it a hold on the water, hardness keeps it straight and, on a narrow piece, sharp. A soft piece folds on the
-stroke back, like a cilium; a hard one cannot. The force on it is drag, from its speed relative to the water. So swimming
+out). No part has a job. Each is a piece with a length, a width and a tissue, and these laws decide what it does. Every part hangs on
+a springy joint. Its muscle turns that joint with limited strength, and the water, whatever it touches and the parts beyond it turn
+it too, so how far and how fast it swings is an outcome, not a setting. Width gives a part a hold on the water, and hardness makes
+its joint stiff and, on a narrow piece, its tip sharp. A soft blade can have hairs hinged on one side, which open when water pushes
+from one way and fold when it pushes from the other. The force on it is drag, from its speed relative to the water. So swimming
 speed, turning and effort all follow from the shape of the body and the local flow.
 
 Masses and forces are per unit depth, in lattice units, with the density of water equal to 1.
@@ -57,6 +59,7 @@ class Body(NamedTuple):
     soak: jax.Array  # takes in food from the water
     glue: jax.Array  # holds what the tip touches, when the spore wants it to
     jet: jax.Array  # share that is hollow and squirts water; always 0 unless `jets` is on
+    flap: jax.Array  # -1 to 1: which way its hairs give, and how far; 0 holds the water alike both ways
     side: jax.Array  # 1 on the left and -1 on the right of a mirrored pair, which sweep opposite ways
     lag: jax.Array  # how far it beats behind its nerve, radians
     steer: jax.Array  # how far it bends when the spore steers, -1 to 1
@@ -70,9 +73,11 @@ class Motion(NamedTuple):
     velocity: jax.Array  # (n, 2)
     heading: jax.Array  # (n,)
     spin: jax.Array  # (n,) radians per step
-    beat: jax.Array  # (n, N_NERVES) phase of the sweep of each nerve
+    beat: jax.Array  # (n, N_NERVES) phase of the rhythm of each nerve
     tank: jax.Array  # (n, N_NERVES) how full the jets on each nerve are, 0 to 1
     bend: jax.Array  # (n,) how far it is steering, -1 to 1
+    angle: jax.Array  # (n, N_PARTS) of each joint, from where it rests
+    rate: jax.Array  # (n, N_PARTS) radians per step that each joint turns
 
 
 class Pose(NamedTuple):
@@ -83,6 +88,22 @@ class Pose(NamedTuple):
     middle: jax.Array  # (n, N_PARTS, 2)
     tip: jax.Array  # (n, N_PARTS, 2)
     moving: jax.Array  # (n, N_PARTS, 2) velocity of the middle relative to the trunk
+    tip_moving: jax.Array  # (n, N_PARTS, 2) the same of the tip
+
+
+class Load(NamedTuple):
+    """What touching does to the middle and then the tip of every part, (n, 2 * N_PARTS, ...)."""
+
+    force: jax.Array  # (..., 2)
+    stiffness: jax.Array  # how much more force it takes to go a cell further in
+    damping: jax.Array  # force per unit of speed
+
+
+class Push(NamedTuple):
+    """What touching does to each spore: a force on its middle, and a turn about it from where the force acts."""
+
+    force: jax.Array  # (n, 2)
+    torque: jax.Array  # (n,) anticlockwise
 
 
 def direction(angle: jax.Array) -> jax.Array:
@@ -91,7 +112,7 @@ def direction(angle: jax.Array) -> jax.Array:
 
 
 def swing_of(body: Body) -> jax.Array:
-    """How far each part sweeps by its own muscle, as a share of the furthest a limb can, 0 to 1."""
+    """How much of a mover each part is, 0 to 1. Counts the effort of a spore, and has no effect on forces."""
     return jnp.minimum(1.5 * body.muscle, 1.0) * (body.size > 0)
 
 
@@ -118,6 +139,16 @@ def sponge(body: Body) -> jax.Array:
 def turned(way: jax.Array) -> jax.Array:
     """Vectors turned a quarter anticlockwise."""
     return jnp.stack([-way[..., 1], way[..., 0]], axis=-1)
+
+
+def cross(a: jax.Array, b: jax.Array) -> jax.Array:
+    """How strongly forces `b` at places `a` turn a body anticlockwise about its middle."""
+    return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+
+
+def push_at(forces: jax.Array, places: jax.Array) -> Push:
+    """All forces on each spore together, (n, k, 2), that act at places measured from its middle."""
+    return Push(forces.sum(axis=1), cross(places, forces).sum(axis=1))
 
 
 def mass(body: Body) -> jax.Array:
@@ -166,54 +197,66 @@ def to_nerves(wanted: jax.Array, body: Body) -> jax.Array:
     return (asks * wanted[..., None]).sum(axis=1) / jnp.maximum(asks.sum(axis=1), 1)
 
 
-def arm_of(body: Body) -> jax.Array:
-    """The arm that the pieces on each nerve swing on, (n, N_NERVES): how fast their middles move when it beats, in cells per radian.
-
-    A piece further out is swung by every joint before it as well as its own, so the arm grows steeply along a limb. It is
-    averaged so that the work of a beat is the cube of the arm times the length of limb.
-    """
-    own, parent = swing_of(body), jnp.maximum(body.parent, 0)
-    inner = lambda values, first: jnp.where(body.parent < 0, first, jnp.take_along_axis(values, parent, axis=1))  # noqa: E731
-    turning, tip = own, own * (body.radius[:, None] + body.size)
-    for _ in range(MAX_DEPTH):  # each pass settles the pieces one step further from the trunk
-        root = inner(tip, own * body.radius[:, None])
-        turning = inner(turning, 0.0) + own
-        tip, middle = root + turning * body.size, root + 0.5 * turning * body.size
-    wired = jax.nn.one_hot(body.nerve, N_NERVES) * (body.size * own)[..., None]
-    return jnp.cbrt((wired * middle[..., None] ** 3).sum(axis=1) / jnp.maximum(wired.sum(axis=1), 1e-6))
+def thickness(body: Body) -> jax.Array:
+    """Of each part, compared with the broadest blade: even a needle has some."""
+    return 0.2 + 0.8 * body.width
 
 
-def pose(body: Body, motion: Motion, config: WorldConfig, beat_speed: jax.Array | None = None, bending: jax.Array | None = None) -> Pose:
-    """Where every part is, and how fast it moves if the speed of each nerve's beat and of the steering are given.
+def _of_parent(values: jax.Array, body: Body) -> jax.Array:
+    """For every part, the value (n, N_PARTS, ...) of the one it grows on."""
+    parent = jnp.maximum(body.parent, 0)
+    return jnp.take_along_axis(values, parent.reshape(*parent.shape, *[1] * (values.ndim - 2)), axis=1)
 
-    A part on the trunk swings about the middle of the trunk, sliding along its edge; any other about the tip it grows on.
-    """
-    phase = of_nerve(motion.beat, body) + body.lag
-    far = body.side * swing_of(body) * config.fin_swing
-    turn = far * jnp.sin(phase) + config.steer_angle * body.steer * motion.bend[:, None]
-    rate = jnp.zeros_like(turn)
-    if beat_speed is not None:
-        rate = far * jnp.cos(phase) * of_nerve(beat_speed, body)
-    if bending is not None:
-        rate += config.steer_angle * body.steer * bending[:, None]
 
-    on_trunk, parent = body.parent < 0, jnp.maximum(body.parent, 0)
-    around = body.place + turn
-    angle = motion.heading[:, None] + around + body.lean
-    root = extent(body, around)[..., None] * direction(motion.heading[:, None] + around)
-    root_moving, turning = rate[..., None] * turned(root), rate
-    of_parent = lambda values: jnp.take_along_axis(values, parent.reshape(*parent.shape, *[1] * (values.ndim - 2)), axis=1)  # noqa: E731
-    first = (angle, root, root_moving, turning)
+def carried_by(body: Body) -> jax.Array:
+    """Which joints, on the last axis, move which parts, (n, N_PARTS, N_PARTS): its own and all between it and the trunk. 0 or 1."""
+    there = (body.size > 0).astype(jnp.float32)
+    own = jnp.eye(N_PARTS) * there[..., None]
+    joints = own
+    for _ in range(MAX_DEPTH - 1):
+        joints = own + _of_parent(joints, body) * (body.parent >= 0)[..., None] * there[..., None]
+    return joints
+
+
+def pose(body: Body, motion: Motion, config: WorldConfig) -> Pose:
+    """Where every part is, and how fast it moves about the trunk. A part turns about the place where it is attached."""
+    on_trunk = body.parent < 0
+    ahead = motion.heading[:, None] + body.place
+    first = (ahead + body.lean + motion.angle, extent(body, body.place)[..., None] * direction(ahead), jnp.zeros((*ahead.shape, 2)), motion.rate)
+    angle, root, root_moving, turning = first
     for level in range(MAX_DEPTH):  # each pass settles the parts one step further from the trunk
         if level > 0:
-            outer = (of_parent(angle) + body.lean + turn, of_parent(tip), of_parent(tip_moving), of_parent(turning) + rate)
+            outer = (_of_parent(angle, body) + body.lean + motion.angle, _of_parent(tip, body), _of_parent(tip_moving, body), _of_parent(turning, body) + motion.rate)
             angle, root, root_moving, turning = (
                 jnp.where(on_trunk.reshape(*on_trunk.shape, *[1] * (a.ndim - 2)), a, b) for a, b in zip(first, outer, strict=True)
             )
         half = 0.5 * body.size[..., None] * direction(angle)
         swept = turning[..., None] * turned(half)
         tip, tip_moving = root + 2 * half, root_moving + 2 * swept
-    return Pose(angle, root, root + half, tip, root_moving + swept)
+    return Pose(angle, root, root + half, tip, root_moving + swept, tip_moving)
+
+
+def solve(matrix: jax.Array, wanted: jax.Array) -> jax.Array:
+    """x with matrix @ x = wanted for many small symmetric positive matrices, (n, k, k) and (n, k).
+
+    Written out, because calling a library for matrices this small is slow on a GPU, and always in the same order, which replays need.
+    """
+    k = matrix.shape[-1]
+    for i in range(k - 1):
+        share = matrix[:, i + 1 :, i] / matrix[:, i, i, None]
+        matrix = matrix.at[:, i + 1 :, i + 1 :].add(-share[..., None] * matrix[:, i, None, i + 1 :])
+        wanted = wanted.at[:, i + 1 :].add(-share * wanted[:, i, None])
+    found: list[jax.Array] = []  # last one first
+    for i in reversed(range(k)):
+        rest = sum((matrix[:, i, i + 1 + j] * x for j, x in enumerate(reversed(found))), jnp.zeros_like(wanted[:, i]))
+        found.append((wanted[:, i] - rest) / matrix[:, i, i])
+    return jnp.stack(found[::-1], axis=1)
+
+
+def inertia_of(body: Body, limbs: Pose, config: WorldConfig) -> jax.Array:
+    """How hard each body is to turn. The limbs' reach adds to it, because the water they drag along turns with the body."""
+    a, b = half_axes(body)
+    return 0.25 * mass(body) * (a**2 + b**2) + (config.fin_inertia * body.size * (limbs.middle**2).sum(axis=-1)).sum(axis=1)
 
 
 def rim(body: Body, motion: Motion) -> tuple[jax.Array, jax.Array, jax.Array]:
@@ -238,20 +281,23 @@ def swim(
     body: Body,
     alive: jax.Array,
     motion: Motion,
+    limbs: Pose,
     effort: jax.Array,
     steer: jax.Array,
     ux: jax.Array,
     uy: jax.Array,
-    contact: jax.Array,
+    contact: Push,
+    load: Load,
     strength: jax.Array,
     config: WorldConfig,
 ) -> tuple[Motion, jax.Array, jax.Array, jax.Array, jax.Array]:
-    """One step under the forces from the water.
+    """One step under the forces from the water, from touching and from muscles.
 
-    `effort` is (n, N_NERVES) in [-1, 1]: positive rows towards the tail, negative towards the nose, and jets squirt when it
-    is high. `steer` is (n,) in [-1, 1], where the limbs that steer should bend to. `contact` is the force from other
-    spores and rocks, and `strength` how much faster than normal the limbs beat.
-    Returns the new motion, the force field on the water (equal and opposite), the work each spore's beating and its
+    `effort` is (n, N_NERVES) in [-1, 1]: how hard the muscles on each nerve pull, in a rhythm that runs backwards when it is
+    negative; jets squirt when it is high. `steer` is (n,) in [-1, 1], a steady pull of the limbs that steer. `limbs` is the `pose`
+    now, `contact` the push of others and of rock on each spore, `load` the share of it that acts on limbs, and `strength` how
+    much stronger than normal the muscles are.
+    Returns the new motion, the force field on the water (equal and opposite), the work each spore's muscles and its
     jets did, and how fast water passes each part and, last, the trunk, (n, N_PARTS + 1).
     """
     ny, nx = ux.shape
@@ -260,11 +306,8 @@ def swim(
     ahead = direction(motion.heading)[:, None]
 
     # ---- limbs ----
-    # drag grows as speed squared, so thrust grows as effort; a long arm is heavy to swing, so it beats slower
-    slower = config.beat_arm / jnp.maximum(arm_of(body), config.beat_arm)
-    beat_speed = config.beat_rate * strength[:, None] * jnp.sqrt(jnp.abs(effort)) * slower
+    beat_speed = config.beat_rate * strength[:, None] * jnp.sign(effort) * jnp.sqrt(jnp.abs(effort))
     bending = config.steer_rate * (jnp.clip(steer, -1, 1) - motion.bend)
-    limbs = pose(body, motion, config, beat_speed, bending)
     along, across = direction(limbs.angle), direction(limbs.angle + jnp.pi / 2)
     offset, facing, share = rim(body, motion)
     arms = jnp.concatenate([limbs.middle, offset], axis=1)
@@ -273,16 +316,13 @@ def swim(
     slide = motion.velocity[:, None] + motion.spin[:, None, None] * turned(arms) - water
     past_blade = slide[:, :N_PARTS] + limbs.moving
     slip = (past_blade * across).sum(axis=-1)
-    drive = of_nerve(effort, body)
-    pushing = (limbs.moving * ahead).sum(axis=-1) * drive < 0  # it moves towards the tail when asked to push that way
-    # A soft blade gives way a little on the power stroke and folds on the way back. A hard one does neither, so it holds the
-    # water best but rows itself back again. What does not beat at all stands in the water like a keel.
-    beating = swing_of(body)
-    back = config.folded + (1 - config.folded) * body.hard**2
-    openness = jnp.where(pushing, 1 - config.give * (1 - body.hard), 1 - beating * (1 - back))
+    # Hairs hinged on one side of a soft blade lie flat when water pushes them the way they give. A hard blade has none.
+    folds = jnp.abs(body.flap) * (1 - body.hard**2) * (1 - config.folded)
+    openness = 1 - folds * (0.5 - 0.5 * jnp.tanh(jnp.sign(body.flap) * slip / config.flap_speed))
     fat = config.bulk_drag * (body.jet + body.fat) * body.width
     blade = (0.02 + 0.98 * body.width) * openness + fat
-    fin_grip = 0.5 * config.fin_drag * blade * body.size * jnp.abs(slip)  # force per unit of slip
+    # force per unit of slip: from pushing water aside, and from its stickiness, which matters most when slow
+    fin_grip = blade * body.size * (0.5 * config.fin_drag * jnp.abs(slip) + 2 * jnp.pi * config.viscosity)
 
     # ---- jets ----
     # Water rushes out at a set speed whatever is outside, but it can only push on water that is not yet rushing as fast, so
@@ -316,23 +356,52 @@ def swim(
     # Where many points grip the same water, their total grip can exceed what one step can balance and the flow blows up.
     # Dividing by the grip already on that water is the implicit form of the same law: drag can stop slip, not reverse it.
     grip = jnp.concatenate([fin_grip + jet_grip + drinking, aside_grip], axis=1) * alive[:, None]  # empty places do not touch the water
-    # The same goes for the body: many limbs on a light trunk could throw it further than the water moves. The limbs' reach adds
-    # to the moment of inertia, because the water they drag along turns with the body.
-    inertia = 0.25 * m * (a**2 + b**2) + (config.fin_inertia * body.size * (limbs.middle**2).sum(axis=-1)).sum(axis=1)
+    # The same goes for the body: many limbs on a light trunk could throw it further than the water moves.
+    inertia = inertia_of(body, limbs, config)
     on_body = grip.sum(axis=1) / m + (grip * (arms**2).sum(axis=-1)).sum(axis=1) / inertia
     held = alive[:, None] / (1 + sample(soften(deposit(grip, points, ny, nx), config.softness), points) + on_body[:, None])
     on_limb = held[:, :N_PARTS]
-    push = -slip * fin_grip * on_limb  # on each part, along `across`
+
+    # ---- joints ----
+    # The water holds a part the harder the faster it moves, so the turns of all joints are solved for together, with forces as
+    # they will be at the end of the step. That keeps light limbs steady. Limbs weigh so little that forces on them pass
+    # straight on to the trunk; only the water they carry along makes them slow to start and stop.
+    there, thick = body.size > 0, thickness(body)
+    carried = carried_by(body)
+    from_joints = limbs.middle[:, :, None] - limbs.root[:, None]
+    lever = (from_joints * along[:, :, None]).sum(axis=-1) * carried  # speed of each blade, across itself, per turn of each joint
+    grip_now, heavy = fin_grip * on_limb, config.fin_inertia * body.size * thick * there
+    power = config.muscle_strength * strength[:, None] * body.muscle * body.size * thick
+    rhythm = body.side * jnp.sin(of_nerve(motion.beat, body) + body.lag) * jnp.abs(of_nerve(effort, body))
+    pull = power * jnp.clip(rhythm + body.steer * motion.bend[:, None] * strength[:, None], -1, 1)
+    slack = jnp.abs(pull) / config.muscle_speed  # a muscle pulls less the faster it shortens
+    spring = config.joint_spring * body.size * thick * (0.3 + 2 * body.hard)
+    beyond = motion.angle - jnp.clip(motion.angle, -config.joint_range, config.joint_range)
+    stop = config.joint_stop * (beyond != 0)
+    reach = jnp.concatenate([limbs.middle, limbs.tip], axis=1)[:, :, None] - limbs.root[:, None]
+    moved_by = jnp.tile(carried, (1, 2, 1))
+    touched = (cross(reach, load.force[:, :, None]) * moved_by).sum(axis=1)
+    far = (reach**2).sum(axis=-1) * moved_by
+    held_by, braked = (load.stiffness[..., None] * far).sum(axis=1), (load.damping[..., None] * far).sum(axis=1)
+    old = (lever * motion.rate[:, None]).sum(axis=-1)
+    turning = pull - spring * motion.angle - stop * beyond + touched + braked * motion.rate
+    turning += (lever * (heavy * old - grip_now * (slip - old))[..., None]).sum(axis=1)
+    loose = slack + spring + stop + held_by + braked + 1e-3 + ~there
+    matrix = jnp.einsum("nki,nk,nkj->nij", lever, heavy + grip_now, lever) + jnp.eye(N_PARTS) * loose[:, None]
+    rate = jnp.clip(solve(matrix, turning * there), -config.joint_speed, config.joint_speed)
+    slip += (lever * rate[:, None]).sum(axis=-1) - old
+    muscle_force = pull - slack * rate
+    work = (jnp.maximum(muscle_force * rate, 0) + config.hold_cost * jnp.abs(pull)).sum(axis=1)
+    push = -slip * grip_now  # on each part, along `across`
     kick = -jnp.maximum(config.jet_limit - behind, 0) * jet_grip * on_limb  # along the part, away from where it squirts
     limb_force = push[..., None] * across + kick[..., None] * along - (drinking * on_limb)[..., None] * past_blade
     rim_force = -held[:, N_PARTS:, None] * ((aside * aside_grip)[..., None] * facing + (past * past_grip)[..., None] * skin)
     force = jnp.concatenate([limb_force, rim_force], axis=1)
-    work = jnp.maximum(-push * (limbs.moving * across).sum(axis=-1), 0).sum(axis=1)
     squirted = (0.5 * leaving * rush**2).sum(axis=1)
 
     # ---- motion ----
-    velocity = motion.velocity + (force.sum(axis=1) + contact) / m[:, None]
-    spin = motion.spin + (turned(arms) * force).sum(axis=(1, 2)) / inertia
+    velocity = motion.velocity + (force.sum(axis=1) + contact.force) / m[:, None]
+    spin = motion.spin + (cross(arms, force).sum(axis=1) + contact.torque) / inertia
     moved = Motion(
         position=(motion.position + velocity) % jnp.array([nx, ny], jnp.float32),
         velocity=velocity,
@@ -341,6 +410,8 @@ def swim(
         beat=(motion.beat + beat_speed) % (2 * jnp.pi),
         tank=tank,
         bend=motion.bend + bending,
+        angle=motion.angle + rate,
+        rate=rate,
     )
     on_water = jnp.moveaxis(soften(deposit(-force, points, ny, nx), config.softness), -1, 0)
     whole = jnp.linalg.norm(slide[:, N_PARTS:].mean(axis=1), axis=-1, keepdims=True)

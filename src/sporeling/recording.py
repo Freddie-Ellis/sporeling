@@ -19,15 +19,17 @@ from sporeling.body import MAX_RADIUS, N_EYES, N_NERVES, N_PARTS, N_SENSORS, dir
 from sporeling.brain import ACTIONS, CORE, N_OUTPUTS, SIZE, think
 from sporeling.config import WorldConfig
 from sporeling.display import shown_hue, shown_pattern
+from sporeling.genes import FOODS
 from sporeling.lbm import moments
 from sporeling.life import allotted, growth, present_body, reserve, toughness
 from sporeling.senses import SENSES, tables
-from sporeling.world import World, sense, solidity, sorted_senses, step_world, touching, vorticity
+from sporeling.world import World, choking, sense, solidity, sorted_senses, step_world, touching, vorticity
 
 VIEWER: Path = Path(__file__).with_name("viewer.html")
 DATA_MARK: str = "__RECORDING__"
 FULL_COLOUR_PERCENTILE: float = 99.5  # of |value|: stops a few extreme cells washing out the rest
-FIELDS: tuple[str, ...] = ("food", "carcass", "smell", "swirl", "speed", "scent", "light", "rot", "flow_x", "flow_y", "dark_food", "built", "food_cells")  # the last at full detail
+SHARES: tuple[str, ...] = ("food_cells", "flow_x", "flow_y")  # fields that are fractions already
+FIELDS: tuple[str, ...] = ("food", "carcass", "smell", "swirl", "scent", "light", "rot", "flow_x", "flow_y", "dark_food", "built", "food_cells")  # the last at full detail, and the flow as shares of `flow_top`
 TRACKS: dict[str, tuple[int, ...]] = {  # per place in the world, every frame: extra dimensions of each
     "position": (2,),
     "heading": (),
@@ -41,6 +43,7 @@ TRACKS: dict[str, tuple[int, ...]] = {  # per place in the world, every frame: e
     "fat": (N_PARTS,),
     "soak": (N_PARTS,),
     "glue": (N_PARTS,),
+    "flap": (N_PARTS,),  # which way its hairs give, and how far, -1 to 1; none on a hard piece
     "hollow": (N_PARTS,),
     "nerve": (N_PARTS,),  # which one drives it, from 0
     "tank": (N_NERVES,),  # how full the jets on each nerve are
@@ -76,10 +79,16 @@ TRACKS: dict[str, tuple[int, ...]] = {  # per place in the world, every frame: e
     "resting": (),  # steps since it last had energy, hurried by bites and stabs
     "learn_rate": (),
     "explore": (),  # spread of the random variation in its actions
+    "gut": (len(FOODS),),  # share of its gut for each food
+    "tolerance": (),  # share of the harm of scent it is spared
+    "whole": (N_PARTS,),  # how much of each part is there: 0 when just lost, 1 when grown back
+    "tip_on": (N_PARTS,),  # place of the spore its tip touches, the number of places for rock or built matter, or -1
+    "held": (),  # how firmly others stick to it
+    "choked": (),  # wound that thick scent gives it in 1000 steps, as a share of a full reserve
 }
 RULES: tuple[str, ...] = (  # settings the viewer needs to explain what a spore can and cannot do
     "steps_per_decision", "current", "bite", "birth_energy", "birth_growth", "wake_energy", "rest_limit", "lethal_wound",
-    "stick_strength", "build_rate", "slowest", "fake_smell",
+    "stick_strength", "build_rate", "slowest", "fake_smell", "child_least", "child_most",
 )  # fmt: skip
 INFLUENCES: tuple[int, int] = (CORE + N_OUTPUTS, len(SENSES) + CORE + 1)  # see `influences`; the last column is unused
 INFLUENCE_LIMIT: float = 4.0  # strongest one a recording can hold
@@ -95,6 +104,7 @@ class Recording(BaseModel):
     note: str  # shown under the title: say what is simulated and what is not there yet
     size: tuple[int, int]  # box (nx, ny) in cells
     steps: np.ndarray  # (T,) solver step of each frame
+    flow_top: np.ndarray  # (T,) fastest flow along x or y in each frame, cells per step
     fields: dict[str, np.ndarray]  # name in FIELDS -> (T, rows, columns)
     tracks: dict[str, np.ndarray]  # name in TRACKS -> (T, N, ...)
     brains: np.ndarray  # (K, N, *INFLUENCES) what pushes what in each brain, at K moments
@@ -108,6 +118,7 @@ class Recording(BaseModel):
         rows, columns = self.fields[FIELDS[0]].shape[1:]
         expected: dict[str, tuple[np.ndarray, tuple[int, ...]]] = {
             "steps": (self.steps, (t,)),
+            "flow_top": (self.flow_top, (t,)),
             "brains": (self.brains, (*self.brain_ids.shape, *self.brains.shape[2:])),
             "brain_ids": (self.brain_ids, (self.brain_ids.shape[0], n)),
             **{name: (self.tracks[name], (t, n, *extra)) for name, extra in TRACKS.items()},
@@ -142,11 +153,12 @@ class Recording(BaseModel):
             offset += len(raw)
 
         for name in FIELDS:
-            if name == "food_cells":
+            if name in SHARES:
                 add(name, self.fields[name], 1.0)
                 continue
             add(name, self.fields[name], float(np.percentile(np.abs(self.fields[name]), FULL_COLOUR_PERCENTILE)) or 1.0)
         add("steps", self.steps)
+        add("flow_top", self.flow_top)
         for name in TRACKS:
             add(name, self.tracks[name])
         add("brains", self.brains, INFLUENCE_LIMIT)
@@ -240,6 +252,8 @@ def snapshot_frame(world: World, config: WorldConfig, block: int) -> dict[str, j
         return field.reshape(config.ny // block, block, config.nx // block, block).mean(axis=(1, 3))
 
     _, ux, uy = moments(world.f)
+    flow_x, flow_y = coarse(ux * ~world.solid), coarse(uy * ~world.solid)
+    flow_top = jnp.maximum(jnp.maximum(jnp.abs(flow_x).max(), jnp.abs(flow_y).max()), 1e-6)  # sent along, so that slow water keeps its detail in 8 bits
     spores, body = world.spores, present_body(world.spores, config)
     limbs, heading = pose(body, spores.motion, config), spores.motion.heading
     ways = jnp.stack([direction(heading), direction(heading + jnp.pi / 2)], axis=1)
@@ -251,14 +265,14 @@ def snapshot_frame(world: World, config: WorldConfig, block: int) -> dict[str, j
         "carcass": coarse(world.carcass),
         "smell": coarse(world.smell),
         "swirl": coarse(smooth_beside_rock(vorticity(ux, uy), world.solid)),
-        "speed": coarse(jnp.hypot(ux, uy)),
         "scent": coarse(world.scent),
         "light": coarse(world.light),
         "rot": coarse(world.rot),
-        "flow_x": coarse(ux * ~world.solid),
-        "flow_y": coarse(uy * ~world.solid),
+        "flow_x": flow_x / flow_top,
+        "flow_y": flow_y / flow_top,
         "food_cells": world.food + world.dark_food,
         "steps": world.time,
+        "flow_top": flow_top,
         "position": spores.motion.position,
         "heading": spores.motion.heading,
         "fins": limbs.angle - heading[:, None],
@@ -271,6 +285,7 @@ def snapshot_frame(world: World, config: WorldConfig, block: int) -> dict[str, j
         "fat": body.fat,
         "soak": body.soak,
         "glue": body.glue,
+        "flap": body.flap * (1 - body.hard**2),
         "hollow": body.jet,
         "nerve": body.nerve,
         "tank": spores.motion.tank,
@@ -306,6 +321,12 @@ def snapshot_frame(world: World, config: WorldConfig, block: int) -> dict[str, j
         "resting": spores.resting,
         "learn_rate": spores.genes.learn_rate,
         "explore": spores.genes.explore,
+        "gut": spores.genes.gut,
+        "tolerance": spores.genes.tolerance,
+        "whole": spores.whole,
+        "tip_on": spores.tip_on,
+        "held": spores.touch.held,
+        "choked": 1000 * choking(world, config) / toughness(body, config),
     }
 
 
@@ -344,6 +365,7 @@ def record(
         note=note,
         size=(config.nx, config.ny),
         steps=kept["steps"],
+        flow_top=kept["flow_top"],
         fields={name: kept[name] for name in FIELDS},
         tracks={name: kept[name] for name in TRACKS},
         brains=np.stack(brains),

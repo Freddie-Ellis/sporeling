@@ -5,7 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from sporeling.body import N_NERVES, N_PARTS, Body, Motion, pose
+from sporeling.body import N_NERVES, N_PARTS, Body, Load, Motion, Push, cross, pose, push_at
 from sporeling.config import WorldConfig
 from sporeling.contact import against, bite_and_stab, find_near, hold_on, limbs_apart, push_apart
 from sporeling.plan import grow_bodies, random_recipes
@@ -18,7 +18,7 @@ def pair(gap: float, radii: tuple[float, float] = (1.0, 1.0)) -> tuple[Body, Mot
         radius=jnp.array(radii), length=jnp.ones(2), size=none, width=none, hard=none, muscle=none, glue=none, soak=none, fat=none, steer=none, place=none, lean=none, parent=none.astype(int) - 1, jaw=jnp.ones(2), armour=jnp.zeros(2)
     )
     position = jnp.array([[31.0, 8.0], [(31.0 + gap) % 32, 8.0]])
-    return body, Motion(position, jnp.zeros((2, 2)), jnp.zeros(2), jnp.zeros(2), still, still, jnp.zeros(2)), WorldConfig(regions_x=1, regions_y=1, nx=32, ny=32).model_copy(update={"n_spores": 2})
+    return body, Motion(position, jnp.zeros((2, 2)), jnp.zeros(2), jnp.zeros(2), still, still, jnp.zeros(2), none, none), WorldConfig(regions_x=1, regions_y=1, nx=32, ny=32).model_copy(update={"n_spores": 2})
 
 
 def bitten(bite: float, gap: float = 2.2, radii: tuple[float, float] = (1.0, 1.0), awake: tuple[bool, bool] = (True, True)) -> np.ndarray:
@@ -48,8 +48,40 @@ def test_empty_places_are_never_neighbours() -> None:
 
 def test_overlapping_spores_push_apart_equally() -> None:
     body, motion, config = pair(1.5)
-    force = push_apart(body, motion.position, motion.heading, find_near(motion.position, jnp.ones(2, dtype=bool), config), config)
+    force, torque = push_apart(body, motion.position, motion.heading, find_near(motion.position, jnp.ones(2, dtype=bool), config), config)
     np.testing.assert_allclose(force, [[-0.5 * config.stiffness, 0], [0.5 * config.stiffness, 0]], atol=1e-6)
+    np.testing.assert_allclose(torque, 0, atol=1e-6)  # round trunks have no side to be pushed on
+
+
+def whole(load: Load, on_trunks: Push, places: jax.Array) -> Push:
+    """Everything that contact does to each spore."""
+    own = push_at(load.force, places)
+    return Push(own.force + on_trunks.force, own.torque + on_trunks.torque)
+
+
+def test_touching_can_turn_spores_but_creates_no_motion_or_spin() -> None:
+    """Random pairs with limbs, close together: whatever one gets the other loses, turning about any fixed point included."""
+    config = pair(1.0)[2].model_copy(update={"stick_strength": 0.05, "limb_push": 0.02})
+    turns = {"trunks": 0.0, "limbs": 0.0, "glue": 0.0}
+    for seed in range(8):
+        keys = jax.random.split(jax.random.key(seed), 3)
+        body = grow_bodies(random_recipes(keys[0], 2, WorldConfig()))._replace(radius=jnp.array([1.6, 1.2]), length=jnp.array([2.5, 1.8]))
+        position = 16 + 2.0 * jax.random.uniform(keys[1], (2, 2))
+        motion = pair(1.0)[1]._replace(position=position, heading=6.28 * jax.random.uniform(keys[2], (2,)))
+        near, limbs = find_near(position, jnp.ones(2, dtype=bool), config), pose(body, motion, config)
+        both = jnp.concatenate([limbs.middle, limbs.tip], axis=1)
+        held = jnp.full((2, N_PARTS), -1).at[0, 0].set(1)
+        glue = hold_on(body, position, motion.heading, limbs.tip, held, jnp.zeros((2, N_PARTS)).at[0, 0].set(1.0), config)
+        pushes = {
+            "trunks": push_apart(body, position, motion.heading, near, config),
+            "limbs": whole(*limbs_apart(body, position, motion.heading, limbs, near, config), both),
+            "glue": whole(*glue, both),
+        }
+        for name, push in pushes.items():
+            np.testing.assert_allclose(push.force.sum(axis=0), 0, atol=1e-5)
+            np.testing.assert_allclose((push.torque + cross(position, push.force)).sum(), 0, atol=2e-4)
+            turns[name] = max(turns[name], float(jnp.abs(push.torque).max()))
+    assert min(turns.values()) > 1e-3, turns
 
 
 def test_a_bite_wounds() -> None:
@@ -100,8 +132,8 @@ def test_glue_pulls_both_together_equally_once_a_gap_opens() -> None:
         config = config.model_copy(update={"stick_strength": 0.05})
         tips = pose(body, motion, config).tip
         none = jnp.full((2, N_PARTS), -1)
-        pull = hold_on(body, motion.position, motion.heading, tips, none.at[0, 0].set(1), jnp.zeros((2, N_PARTS)).at[0, 0].set(1.0), config)
-        np.testing.assert_allclose(pull, [[0.05 * want, 0], [-0.05 * want, 0]], atol=1e-5)
+        load, held = hold_on(body, motion.position, motion.heading, tips, none.at[0, 0].set(1), jnp.zeros((2, N_PARTS)).at[0, 0].set(1.0), config)
+        np.testing.assert_allclose(load.force.sum(axis=1) + held.force, [[0.05 * want, 0], [-0.05 * want, 0]], atol=1e-5)
 
 
 def test_a_tip_knows_what_it_touches_and_only_glue_keeps_hold() -> None:
@@ -128,7 +160,8 @@ def test_limbs_push_equally_and_sharp_ones_slide_in() -> None:
         body, motion, config = limb(2.5, hard=hard, width=0.0)
         config = config.model_copy(update={"limb_push": 0.02})
         near = find_near(motion.position, jnp.ones(2, dtype=bool), config)
-        push = np.asarray(limbs_apart(body, motion.position, motion.heading, pose(body, motion, config), near, config))
+        load, on_trunks = limbs_apart(body, motion.position, motion.heading, pose(body, motion, config), near, config)
+        push = np.asarray(load.force.sum(axis=1) + on_trunks.force)
         np.testing.assert_allclose(push[0], -push[1], atol=1e-6)
         assert (push[0, 0] < -1e-3) == pushes
 

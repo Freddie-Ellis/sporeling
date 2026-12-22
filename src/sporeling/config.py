@@ -37,6 +37,7 @@ class WorldConfig(BaseModel):
     # ---- water ----
     viscosity: float = Field(default=0.01, ge=0.005, le=0.5)  # below 0.005 the solver is unreliable
     current: float = Field(default=0.01, ge=0, le=0.08)  # typical speed of the stirred water, cells per step
+    start_flow: float = Field(default=0.2, ge=0, le=1)  # speed of the water in a new world, compared with the full stirring pattern; settled water is about this slow
     current_change: float = Field(default=2e-4, ge=0)  # how fast the stirring pattern shifts, radians per step
 
     # ---- rocks ----
@@ -44,15 +45,19 @@ class WorldConfig(BaseModel):
     rock_size: float = Field(default=8.0, gt=0)  # typical radius
 
     # ---- swimming ----
-    beat_rate: float = Field(default=0.14, ge=0, le=0.2)  # fin beat at full effort, radians of phase per step
-    beat_arm: float = Field(default=4.0, gt=0)  # cells: limbs whose pieces swing on a longer arm than this beat slower in proportion, so they sweep no faster
-    fin_swing: float = Field(default=1.0, ge=0, le=1.5)  # how far the most mobile limb sweeps each way, radians
+    beat_rate: float = Field(default=0.14, ge=0, le=0.2)  # rhythm of a nerve at full effort, radians of phase per step
+    muscle_strength: float = Field(default=0.12, ge=0)  # turning force of a joint whose piece is all muscle, 1 cell long and as wide as can be
+    muscle_speed: float = Field(default=0.12, gt=0)  # radians per step at which a joint turns too fast for its muscle to pull
+    hold_cost: float = Field(default=0.002, ge=0)  # work counted per step for each unit of pull, moving or not
+    joint_spring: float = Field(default=0.04, ge=0)  # force per radian that brings such a joint back to rest; a soft one has 0.3 of it and a hard one 2.3
+    joint_range: float = Field(default=1.0, ge=0, le=1.5)  # radians each way a joint turns freely
+    joint_stop: float = Field(default=0.5, ge=0)  # force per radian beyond that
+    joint_speed: float = Field(default=0.3, gt=0)  # most a joint can turn in a step; only a safeguard
     fin_drag: float = Field(default=4.0, ge=0, le=10)  # drag coefficient of an open fin
-    folded: float = Field(default=0.05, ge=0, le=1)  # drag of a folded fin compared with an open one
+    folded: float = Field(default=0.05, ge=0, le=1)  # drag of a soft blade whose hairs lie flat, compared with open
+    flap_speed: float = Field(default=0.01, gt=0)  # speed of the water that opens or folds them
     fin_inertia: float = Field(default=1.0, ge=0)  # water that turns with each fin, per unit of fin length
     bulk_drag: float = Field(default=0.15, ge=0)  # drag of a broad part that is all fat, compared with an open paddle
-    give: float = Field(default=0.4, ge=0, le=1)  # hold on the water that a perfectly soft blade loses by bending on the power stroke
-    steer_angle: float = Field(default=0.8, ge=0, le=1.5)  # how far the most steerable limb bends, radians
     steer_rate: float = Field(default=0.04, ge=0, le=1)  # share of the way to where it wants to steer a limb bends per step
     softness: int = Field(default=2, ge=0, le=8)  # how many times pushes on the water are averaged with the cells around them
     trunk_drag: float = Field(default=0.8, ge=0, le=10)  # drag on the width a trunk turns to the water, with speed squared
@@ -92,12 +97,16 @@ class WorldConfig(BaseModel):
 
     # ---- food and scent ----
     matter: float = Field(default=0.18, gt=0, le=1)  # in foods, nutrients, waste, spores, built matter and carcasses, average per cell; never changes
-    suns: int = Field(default=10, ge=1)  # sunlit spots in each region, which they never leave; food grows best there
-    daylight: float = Field(default=0.0, ge=0, le=1)  # light everywhere else, compared with the middle of a spot
-    sun_size: float = Field(default=8.0, gt=0)  # cells from the middle of a spot to where light is 60% as strong
+    suns: int = Field(default=20, ge=1)  # sunlit spots in each region, which they never leave; food grows best there
+    sun_light: float = Field(default=0.5, ge=0, le=1)  # brightness of the middle of a spot in midsummer
+    daylight: float = Field(default=0.1, ge=0, le=1)  # light outside the spots in the shallowest water; it falls evenly to none in the deepest
+    sun_size: float = Field(default=6.0, gt=0)  # cells from the middle of a spot to where light is 60% as strong
     sun_speed: float = Field(default=1e-3, ge=0, le=0.05)  # cells per step that a spot wanders
     sun_turn: float = Field(default=0.02, ge=0)  # how sharply it changes direction, radians per decision
-    spot_stay: float = Field(default=1500.0, gt=0)  # decisions a spot stays, on average, before it moves to a random place in its region
+    spot_stay: float = Field(default=1500.0, gt=0)  # decisions a spot stays, on average, before it starts to hand over to a new one
+    spot_fade: int = Field(default=10_000, ge=1)  # steps it takes to fade while the new one brightens
+    spot_hop: float = Field(default=2.0, ge=0)  # how far ahead the new one is, times the size of the old one, so their edges overlap
+    # TODO: how long, how near and how often are guesses; watch in a long run whether spores follow, and whether it is too easy
     food_growth: float = Field(default=3e-3, ge=0, le=0.1)  # share of the nutrients turned to food per step in full light
     food_decay: float = Field(default=2e-4, ge=0, le=0.1)  # share of uneaten food that dissolves into nutrients per step
     food_drift_decay: float = Field(default=1e-3, ge=0, le=0.1)  # the same on top for food in the dark, so what drifts away from the light does not last
@@ -114,11 +123,11 @@ class WorldConfig(BaseModel):
     harm_at: float = Field(default=0.3, ge=0)  # scent that does nothing to anyone
 
     # ---- a second food, grown from the waste of the first ----
-    useful_waste: float = Field(default=0.5, ge=0, le=1)  # share of the light food eaten that becomes waste, not nutrients
+    useful_waste: float = Field(default=0.7, ge=0, le=1)  # share of the light food eaten that becomes waste, not nutrients
     dark_growth: float = Field(default=3e-3, ge=0, le=0.1)  # share of the waste turned to dark food per step, in the deepest, darkest water
     dark_depth: float = Field(default=0.5, ge=0, lt=1)  # depth above which dark food grows
     waste_decay: float = Field(default=2e-4, ge=0, le=0.1)  # share of the waste that turns to nutrients by itself per step
-    energy_per_dark: float = Field(default=0.12, ge=0)
+    energy_per_dark: float = Field(default=0.18, ge=0)  # more than light food, as it is found only in the deeps
 
     # ---- seasons ----
     season: float = Field(default=0.3, ge=0, le=1)  # share of its light the world loses in midwinter
@@ -140,12 +149,14 @@ class WorldConfig(BaseModel):
     start_growth: float = Field(default=0.5, gt=0, le=1)  # the same for the founders of a world
     carcass_smell: float = Field(default=30.0, ge=0)  # smell of a carcass compared with as much plant food
     carcass_bite: float = Field(default=0.012, ge=0, le=0.1)  # share of the carcass under its body that a spore eats per step: a meal takes time
+    carcass_tear: float = Field(default=0.04, ge=0, le=0.1)  # the same for a full bite by a jaw of 1, on top, of all the carcass in front of the mouth
+    tear_reach: float = Field(default=3.0, ge=0)  # cells from the mouth that such a bite reaches
     meat_growth: float = Field(default=0.3, ge=0, le=1)  # share of the carcass a spore eats that builds its body; flesh is easier to turn into flesh than plants are
     diet_trade: float = Field(default=0.5, ge=0)  # what a gut gets out of a food is its share for it to this power: 1 is an even swap, more makes halfway worse than either end, 0 lets every gut use all of them fully
     diet_change: float = Field(default=0.03, ge=0, le=1)  # chance per birth that the gut is drawn afresh, on top of small changes
     blood_smell: float = Field(default=15.0, ge=0)  # smell of a wound, of the kind carcasses have, per unit of energy it will take to heal
     rest_smell: float = Field(default=30.0, ge=0)  # smell of a resting body, of the same kind, compared with as much plant food; `carcass_smell` for the dead
-    carcass_decay: float = Field(default=2e-4, ge=0, le=0.1)  # share that rots into nutrients per step
+    carcass_decay: float = Field(default=1e-4, ge=0, le=0.1)  # share that rots into nutrients per step
     mauling: float = Field(default=40.0, ge=0)  # steps of rest that one step of a full bite or stab takes from a resting spore
 
     fat_kept: float = Field(default=0.8, ge=0, le=1)  # share of the energy a spore had left that its carcass holds
@@ -170,8 +181,8 @@ class WorldConfig(BaseModel):
     glue_upkeep: float = Field(default=2e-6, ge=0)  # the same, for one that is all glue
     tolerance_upkeep: float = Field(default=3e-5, ge=0)  # per step, for full tolerance of scent on a trunk of radius 1
     store_room: float = Field(default=0.1, ge=0)  # energy such a part holds per unit of length
-    work_cost: float = Field(default=0.01, ge=0)  # energy per unit of work limbs do on the water at a gentle beat, and jets always
-    sprint_cost: float = Field(default=0.05, ge=0)  # the same on top at full effort; grows with the square of the effort
+    work_cost: float = Field(default=0.007, ge=0)  # energy per unit of work muscles do at a gentle beat, and jets always
+    sprint_cost: float = Field(default=0.035, ge=0)  # the same on top at full effort; grows with the square of the effort
     scent_cost: float = Field(default=1e-5, ge=0)
     brain_cost: float = Field(default=2e-8, ge=0)  # per connection
     start_energy: float = Field(default=0.7, gt=0, le=1)  # share of a full reserve, as are the next but one and `birth_energy`
@@ -179,7 +190,7 @@ class WorldConfig(BaseModel):
 
     # ---- touching ----
     stiffness: float = Field(default=0.02, ge=0, le=0.2)  # push per cell of overlap between two trunks
-    rock_push: float = Field(default=0.08, ge=0, le=0.3)  # push of a rock on a trunk that is fully inside it
+    rock_push: float = Field(default=0.08, ge=0, le=0.3)  # push of rock and built matter on a trunk that is fully inside; half as much on the middle and tip of each piece of a limb
     mouth_reach: float = Field(default=0.6, ge=0, le=0.7)  # how far past the nose a spore can bite another
     bite_strength: float = Field(default=5e-4, ge=0)  # a full bite by a trunk of radius 1, per step; grows with its area.
     stab_strength: float = Field(default=4e-3, ge=0)  # wound per step from a full-length spike on a trunk of radius 1; grows with its area
@@ -212,7 +223,7 @@ class WorldConfig(BaseModel):
     found_alive: float = Field(default=0.4, ge=0, le=1)  # mutated from spores alive at the end
     found_longest: float = Field(default=0.2, ge=0, le=1)  # mutated from the longest-lived
     found_different: float = Field(default=0.2, ge=0, le=1)  # copies of the most different ones
-    family_most: float = Field(default=0.25, gt=0, le=1)  # most from one family, however well it did
+    family_most: float = Field(default=0.25, gt=0, le=1)  # most from one family, which is counted across worlds, however well it did
 
     # ---- mutation ----
     mutation: float = Field(default=1.0, ge=0)  # scales every mutation; 0 makes exact copies

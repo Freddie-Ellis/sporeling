@@ -75,9 +75,9 @@ def test_the_page_sets_the_pace_and_follows_into_the_next_world() -> None:
         page = urllib.request.urlopen(f"{base}/").read()
         assert b'"live": true' in page and b'"round": ' in page
         per_spore = sum(int(np.prod(extra)) for extra in TRACKS.values())
-        fields = 12 * (16 * 16) + 32 * 32
+        fields = 11 * (16 * 16) + 32 * 32
         mind = 4 + len(SENSES) + CORE + int(np.prod(INFLUENCES))
-        everyone = 4 * (1 + per_spore * CONFIG.n_spores)
+        everyone = 4 * (2 + per_spore * CONFIG.n_spores)  # the step and the fastest flow come first
         names = list(TRACKS)
         before_id = sum(int(np.prod(TRACKS[name])) for name in names[: names.index("id")])
         steps: dict[str, list[float]] = {}
@@ -86,7 +86,7 @@ def test_the_page_sets_the_pace_and_follows_into_the_next_world() -> None:
                 frame, number = reply.read(), reply.headers["X-Round"]
             assert len(frame) == fields + everyone + 4 * mind
             whose, when = np.frombuffer(frame, "<f4", count=2, offset=fields + everyone)
-            ids = np.frombuffer(frame, "<f4", count=CONFIG.n_spores, offset=fields + 4 + 4 * CONFIG.n_spores * before_id)
+            ids = np.frombuffer(frame, "<f4", count=CONFIG.n_spores, offset=fields + 8 + 4 * CONFIG.n_spores * before_id)
             assert whose == ids[3] and when == np.frombuffer(frame, "<f4", count=1, offset=fields)[0]
             # what a paused page asks for belongs to the frame it still shows, however far the world has run on
             again = np.frombuffer(urllib.request.urlopen(f"{base}/mind?spore=3").read(), "<f4")

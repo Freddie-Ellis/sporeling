@@ -48,7 +48,7 @@ class Quick(BaseModel):
 
 
 # ---- settings ----
-SMALL: dict[str, int] = {"nx": 160, "ny": 128, "n_spores": 60, "start_spores": 30}  # the same room each as the real world
+SMALL: dict[str, int] = {"nx": 160, "ny": 128, "n_spores": 60, "start_spores": 30, "suns": 10}  # the same room and light each as the real world
 WARM_UP = 4000  # decisions from random spores that make the saved worlds
 SAVED_SEEDS = 4  # worlds saved; more `seeds` than this reuse them with other random numbers
 CHECK_EVERY = 100  # decisions between checks for numbers that are not finite
@@ -241,7 +241,7 @@ def begin(quick: Quick, config: WorldConfig) -> tuple[World, str]:
     if quick.start == "founders" or (quick.start == "auto" and changed):
         hall = jax.tree.map(lambda leaf: leaf[turn, 0], worlds.hall)
         lived = int((np.asarray(hall.score) >= 0).sum(axis=1).min())  # places in the hall that every world has filled
-        founders = Founders(jax.tree.map(lambda gene: gene[:, :lived], hall.genes), jnp.zeros((quick.seeds, lived), jnp.int32))
+        founders = Founders(jax.tree.map(lambda gene: gene[:, :lived], hall.genes), jnp.zeros((quick.seeds, lived), jnp.int32), hall.family[:, :lived])
         why = f" ({', '.join(changed)} changed: compare with start=founders)" if changed else ""
         return make(keys, config, founders), f"new worlds founded by {lived} evolved spores each{why}"
     if changed:

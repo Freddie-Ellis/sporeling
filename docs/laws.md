@@ -20,16 +20,17 @@ Two smooth random patterns, about `habitat_size` across and with no edges, give 
 into each other, so there are shallows and deeps, streams and calm water, and every mix between (tested).
 
 - **Depth** sets the sunlit spots (law 6): broad bright beds in shallow water (`shallow_spot`), small rich vents in deep water
-  (`deep_spot`). The water between is dark and poor.
+  (`deep_spot`). The water between is dim in the shallows, dark in the deeps, and poor.
 - **Flow** sets how hard the water is stirred, from `calm` to `fast` times `current`.
 
 ## 2. Water and rock
 
 The water is a real 2D fluid simulation (lattice Boltzmann, D2Q9, BGK) with a set `viscosity`. A gentle force stirs it
 into large eddies of typical speed `current`, times the flow of each place (law 1), and the pattern shifts slowly (`current_change`).
+A new world starts with the same pattern at a fifth of that speed (`start_flow`; tested), about as slow as settled water: the force alone does not keep the water at `current`.
 
 Each region has its own rocks (`rocks`, `rock_size`), which never block an opening. Water flows round them, so there are eddies and still places behind
-them. Food, smells and spores cannot pass through (`rock_push`), and
+them. Food, smells and spores, limbs included, cannot pass through (`rock_push`; tested), and
 neither can sight (tested): a spore can hide behind a rock.
 
 ## 3. Every push has an equal and opposite push
@@ -37,6 +38,9 @@ neither can sight (tested): a spore can hide behind a rock.
 A spore moves only through forces from the water, from rock, and from others. Whatever the water gives a spore, the spore
 gives back to the water. Without rock or built matter, total momentum is conserved (tested), apart from the stirring, which adds none
 overall. This is why wakes exist.
+
+**A push acts where it touches**, so it turns a spore as well as moving it (tested): one on the side of a long trunk or on the tip of a limb spins the body round.
+Between spores this creates no motion and no spin: what one gets, the other gives up (tested).
 
 ## 4. Bodies
 
@@ -48,17 +52,22 @@ overall. This is why wakes exist.
 
 | Tissue | What it is for |
 |---|---|
-| Muscle | Makes the piece beat, with effort from the brain (`beat_rate`), and holds stamina |
-| Hard | Stiffens it. A hard, narrow piece has a tip that wounds (law 9). It costs more to build |
+| Muscle | Turns the joint of the piece, with effort from the brain, and holds stamina |
+| Hard | Makes its joint stiff. A hard, narrow piece has a tip that wounds (law 9). It costs more to build |
 | Fat | Stores energy |
 | Soak | Takes in food from the water that passes (law 6) |
 | Glue | Holds what the tip touches (law 9) |
 | Hollow | A jet, switched off for now (`jets`) |
 
-  The shares add up to 1, so more of one is less of another. A soft piece folds on its way back (`folded`), which is what makes a stroke push.
+  The shares add up to 1, so more of one is less of another.
+- **Joints:** every piece turns about the place where it is attached. Its muscle, a spring (`joint_spring`), the water, whatever it touches and the pieces beyond it
+  all turn that joint, and how far it swings is what comes out (tested). A soft joint without muscle trails in the current (tested). It moves freely for `joint_range` each way and is
+  then held back (`joint_stop`).
+- **Muscles have limited strength** (`muscle_strength`), more in a long, broad piece, and pull less the faster they shorten (`muscle_speed`). So a weak limb gives way to a heavy
+  load instead of moving it. The brain sets how hard the muscles pull, and they pull to and fro in a rhythm that quickens with effort (`beat_rate`). A negative effort runs the rhythm backwards.
+- **Hairs** can grow along one edge of a soft piece (the gene `hinge`). They open when the piece pushes water one way and lie flat when it goes the other way (`folded`, `flap_speed`), which is what
+  makes a rowing stroke push (tested). Which way they open, and how much, is inherited: a rower whose hairs open the other way swims tail first (tested). A line of pieces that ripples swims without hairs (tested).
 - **Nerves:** the brain asks for an effort from every piece, and pieces on one nerve do the average of what they want (tested).
-- **Long limbs beat slower.** Each joint adds its own swing to every piece beyond it, so the end of a long, jointed limb would race round and
-  the work of a stroke would soar. Past an average arm of `beat_arm`, the beat slows in proportion to the arm (`body.arm_of`).
 - **Thrust:** nothing sets a swimming speed. It follows from the forces on this body in this water.
 
 Unrelated spores have random bodies with limbs in mirrored pairs. Mutation is free to break the symmetry.
@@ -75,9 +84,12 @@ little stays small.
 The world holds a fixed amount of matter (`matter`): in two foods, in nutrients and waste dissolved in the water, in the bodies of spores, in what they
 build and in carcasses. The total never changes (tested).
 
-- **Light food** grows from nutrients (`food_growth`) only in sunlit spots, plus any `daylight` (none by default). The spots drift slowly and
-  never leave their region (`suns`, `sun_size`, `sun_speed`, `sun_turn`), and now and then one goes out and another lights up somewhere else
-  (`spot_stay`), so a patch cannot simply be waited at (tested). Their size depends on the depth (law 1).
+- **Light food** grows from nutrients (`food_growth`), faster the brighter the light. The light has two parts, so that no single place feeds most of the world (tested):
+  - A **dim background** (`daylight`), brightest in the shallowest water and none in the deepest.
+  - Many small **sunlit spots** (`suns`, `sun_size`), up to five times as bright (`sun_light`). Their size depends on the depth (law 1).
+- **Spots move on:** they drift slowly and never leave their region (`sun_speed`, `sun_turn`). Now and then (`spot_stay`) one hands over: it fades over `spot_fade` steps while a new one
+  brightens at the same pace, `spot_hop` times its size away, so that their edges overlap. The new one lies the way the old one was drifting, unless there is rock (tested). So a
+  patch cannot be waited at for ever, but it can be followed.
 - **Dark food** grows from waste (`dark_growth`), only in water that is both dark and deeper than `dark_depth` (tested).
 - **Waste** is what is left of light food after a meal: `useful_waste` of what the eater does not build with (tested). What is left of everything else goes
   back as nutrients. Waste slowly turns to nutrients by itself (`waste_decay`), so light food does not depend on anyone eating the dark kind.
@@ -88,7 +100,7 @@ build and in carcasses. The total never changes (tested).
 - **What eats:** the trunk, less where armour covers it, and limbs with soak tissue, which takes in more than bare skin (`soak_gain`; tested).
 - **Uneaten food dissolves** (`food_decay`), faster where it cannot grow (`food_drift_decay`; tested), so little of what drifts off a patch lasts.
 - **Carcasses:** a dead spore's body lies where it fell, can be eaten at the mouth, a little at a time (`carcass_bite`), gives more energy than food
-  (`energy_per_carcass`), smells far stronger than as much food (`carcass_smell`) and rots (`carcass_decay`). It also holds most of the energy
+  (`energy_per_carcass`), smells far stronger than as much food (`carcass_smell`) and rots (`carcass_decay`). A chosen bite tears at it from further away and faster (law 9). It also holds most of the energy
   its owner had left (`fat_kept`), so a well-fed victim is a richer meal than a starved one (tested). Building body costs more energy than
   eating it gives back, or a population could live on its own dead (tested).
 - **Diet:** the gut of a spore has three shares that add up to 1: for light food, dark food and flesh. The smaller a share, the less it gets from that
@@ -106,26 +118,26 @@ for less energy than it took to make.
 | Gains | Costs |
 |---|---|
 | Light food (`energy_per_food`), dark food (`energy_per_dark`), carcass (`energy_per_carcass`) and built matter (`energy_per_built`), each less for a gut that does not suit it | Staying alive, by size (`upkeep`), and every part carried: limbs by their tissues, jaw, armour, muscle, noses, eyes, brain, tolerance |
-| | The work the limbs do on the water (`work_cost`), which costs far more per unit when sprinting (`sprint_cost`). It comes out of stamina first |
+| | The work muscles do in turning joints, and a little for pulling without moving (`hold_cost`), times `work_cost`, which costs far more per unit when sprinting (`sprint_cost`). It comes out of stamina first |
 | | Growing, healing, changing looks, giving off smells, and biting |
 
 A full spore wastes what it eats beyond a full reserve. A reserve grows with the body, and splitting halves both.
 
-**Pace** matters: for a plain rower in still water, a cell travelled costs least at 40% to 60% effort and about twice as
-much flat out, upkeep included (`runs/drifting/pace.py`).
+**Pace** matters: work costs more per unit the harder a spore tries. Before limbs had joints, a cell travelled cost a plain rower least at 40% to 60% effort and about twice as
+much flat out, upkeep included. TODO: measure this again with joints.
 
 **Slowing down:** a spore can slow its whole life, down to `slowest`: its upkeep, strokes, bites, eating, healing and refill of stamina all slow by the
 same share (tested). Ageing does not. So it can wait out a bad time, at the price of doing little in it.
 
 **Muscle** grows towards the effort a spore usually makes and fades when unused (`muscle_train`, `muscle_fade`). It makes
-paddles beat faster (`muscle_gain`), refills stamina faster, and costs upkeep.
+limbs stronger and their beat faster (`muscle_gain`), refills stamina faster, and costs upkeep.
 
 **Stamina** is a small, fast store beside the slow one, energy. Strokes use it first, and only what it cannot cover comes from energy.
 - **Size:** a little for the trunk (`stamina`) and more for limbs with a lot of muscle (`muscle_stamina`), just as fat in limbs holds more energy. So
   bodies can evolve towards sprinting or towards lasting.
 - **Refill:** a steady share of the store per step (`refill`), whether the spore swims, glides or is still, and slower under armour
   (`armour_tiring`; tested). It is taken from energy, so stamina is never free (tested). A gentle stroke uses no more than the refill; a sprint does.
-- **Empty:** the beat slows, by up to `tired_loss` (tested), but the spore need not stop. It loses little strength until the store runs low.
+- **Empty:** muscles weaken and the beat slows, by up to `tired_loss` (tested), but the spore need not stop. It loses little strength until the store runs low.
 - Splitting halves it, and what is left when a spore dies goes to the carcass.
 
 ## 8. Resting, starving, bleeding and growing old
@@ -138,19 +150,23 @@ of life (`slowest`), forced on it: its upkeep is low, and so is what it takes in
 **Wounds** add up. They heal slowly (`healing`), and healing is paid for in energy, so a wounded spore drains for a long
 time after the fight. Resting spores do not heal. A spore dies on the spot once healing its wounds would take a set share of a
 full reserve (`lethal_wound`), however much energy it has left, so a bigger spore can take more. A scratch never kills (tested).
-Wounds also slow the beat of its limbs, by up to `wound_slow`, and bleed a smell like that of a carcass (`blood_smell`; tested).
+Wounds also weaken its limbs and slow their beat, by up to `wound_slow`, and bleed a smell like that of a carcass (`blood_smell`; tested).
 
 If everything dies, the world stays empty (`min_spores` can change that).
 
 ## 9. Touching
 
-- **Bumping:** overlapping trunks push apart (`stiffness`).
+- **Bumping:** overlapping trunks push apart (`stiffness`), square to their edges, so a long body hit near one end swings round (tested).
 - **Biting:** wounds the spore at the mouth (`bite_strength`, `bite_tear`) and takes no energy, so what the victim has stored is
   still in its carcass (tested). A bigger trunk and jaw bite harder, but a bigger victim can take more. Biting does not hold on.
+  The same bite also tears at any carcass up to `tear_reach` in front of the mouth, on top of the slow eating of what the mouth is on (`carcass_tear`; tested). A stronger jaw tears faster.
+  The gut still decides how fast and for how much, a full spore takes none, and a collapsed one cannot bite.
 - **Glue:** while a spore wants to stick, each tip with glue holds what it touches: rock, built matter or another spore. The hold is a pull that grows with
   the gap (`stick_strength`), the same on both (tested), so a hunter can be held by its prey. A spore has one full grip to share
-  between all its tips, and lets go when it stops wanting to. Holding rock slows it to a stop, so the current brings its food.
-- **Limbs** push on trunks and on other limbs (`limb_push`), equally both ways, except that sharp ones slide in (tested). A bite or stab into a limb wounds that limb. Once the
+  between all its tips, and lets go when it stops wanting to. Holding rock slows the tip to a stop, not the
+  body, so a spore can hang on while the current brings its food, swing round its hold (tested) or pull itself along.
+- **Limbs** push on trunks and on other limbs (`limb_push`), equally both ways, except that sharp ones slide in (tested). They are stopped by rock and built matter and can
+  push off them, as hard as their muscles can (tested). Pushing on what they touch costs muscles work as pushing water does (law 7; tested). A bite or stab into a limb wounds that limb. Once the
   wound is too deep for its size (`sever`; harder pieces take more), the piece comes off with everything that grows on it, and becomes carcass (tested). It
   grows back slowly (`regrow`), from matter that has to be eaten again.
 
@@ -199,7 +215,7 @@ sense network, the rest of the brain, and each single trait come from either one
 with random mutations (`mutation`):
 
 - its diet, which nearly always stays close to its parent's but now and then is drawn afresh (`diet_change`; tested)
-- its body: size, shape, limbs and their tissues, jaw, armour, noses, eyes, birth colour and tolerance
+- its body: size, shape, limbs with their tissues and hairs, jaw, armour, noses, eyes, birth colour and tolerance
 - the architecture of its brain. Every eye, nose and piece of its body goes through a small network shared by all of its kind, so
   a new one works from birth. These feed a core of up to four clusters of up to six neurons, each with its own memory, from none to
   about 150 decisions, and the core feeds separate clusters for swimming, for biting, sticking and building, for smells and looks, and for dividing and slowing down.
@@ -227,8 +243,9 @@ In an evolution run, each world lasts until its time is up or everything has die
 | `found_different` (20%) | Exact copies of the spores least like everyone already picked, by body, tissues, diet and senses |
 | the rest (20%) | New random spores |
 
-A family is everyone descended from one founder of that world, and supplies at most `family_most` (25%) of the next founders. Places this leaves
-empty go to new random spores. If everything died, the longest-lived take the share of the living too.
+A family is one line of descent, followed from world to world: everyone whose dividing ancestors go back to the same random spore. It supplies at most `family_most` (25%) of the
+founders of each world, however many worlds it has won (tested). Half of the places this leaves empty go to more of the most different spores, if other families have any, and the
+rest to new random ones. If everything died, the longest-lived take the share of the living too.
 
 "Longest-lived" is the share of its own allotted time that a spore lived in this world, so one that began it at some age gets no credit for that;
 among those that lived all of it, the number of children decides. Each founder starts in the region its ancestor was last in.
@@ -237,7 +254,9 @@ among those that lived all of it, the number of children decides. Each founder s
 
 - Spores are smaller than the grid can resolve, so they act on the water at points spread over neighbouring cells, not as
   solid shapes. Limbs of the same spore, or overlapping spores, share cells and blur together.
-- Limbs pass through rock and through built matter; only trunks are pushed out.
+- Limbs touch things with the middle and tip of each piece, not all along it.
+- Limbs have no weight of their own beyond the water they carry along, so forces on them pass straight on to the trunk.
+- Muscles follow a rhythm built into each nerve. The brain sets its effort, not every pull.
 - Built matter slows the water like a thick mesh. It never becomes rock to the water, however much there is.
 - A growing spore gains the mass of its new matter without its momentum changing to match, and the energy the dead had left is always
   eaten on the spot.

@@ -4,20 +4,23 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from sporeling.body import MAX_DEPTH, MAX_REACH, N_NERVES, N_PARTS, Body, Motion, extent, grown, half_axes, joints, mass, pose, sharpness, swim, to_nerves
+from sporeling.body import MAX_DEPTH, MAX_REACH, N_NERVES, N_PARTS, Body, Load, Motion, Push, extent, grown, half_axes, joints, mass, pose, sharpness, solve, swim, to_nerves
 from sporeling.config import WorldConfig
 from sporeling.plan import N_LIMBS, grow_bodies, mutate_recipe, random_recipes
 
 CONFIG = WorldConfig(regions_x=1, regions_y=1, nx=64, ny=64)
 SHAPE = (CONFIG.ny, CONFIG.nx)
+UNTOUCHED = Push(jnp.zeros((1, 2)), jnp.zeros(1))
+UNLOADED = Load(jnp.zeros((1, 2 * N_PARTS, 2)), jnp.zeros((1, 2 * N_PARTS)), jnp.zeros((1, 2 * N_PARTS)))
 
 
 def limbs(*genes: dict[str, float | tuple[float, ...]], radius: float = 1.0, length: float = 1.0, armour: float = 0.0) -> Body:
-    """One body grown from these limb genes. Unless told otherwise each makes a mirrored pair of broad, soft, muscular blades."""
+    """One body grown from these limb genes. Unless told otherwise each makes a mirrored pair of broad, soft, muscular blades that hold
+    the water on the way to the tail."""
     recipe = random_recipes(jax.random.key(0), 1, CONFIG)
     usual = {
         "size": 0.0, "onto": -1, "place": np.pi / 2, "lean": 0.0, "repeat": 1.0, "chain": 0.0, "step": 0.0, "taper": 1.0, "mirror": 1.0,
-        "at_end": 0.0, "width": 1.0, "tissue": (0.8, 0.0, 0.0, 0.0, 0.0, 0.0), "lag": 0.0, "steer": 0.0, "nerves": (0, 1),
+        "at_end": 0.0, "width": 1.0, "tissue": (0.8, 0.0, 0.0, 0.0, 0.0, 0.0), "hinge": 1.0, "lag": 0.0, "steer": 0.0, "nerves": (0, 1),
     }  # fmt: skip
     rows = [usual | gene for gene in (*genes, *[{}] * (N_LIMBS - len(genes)))]
     grown_from = {name: jnp.array([[row[name] for row in rows]], old.dtype) for name, old in recipe.limbs._asdict().items()}
@@ -30,13 +33,13 @@ def limbs(*genes: dict[str, float | tuple[float, ...]], radius: float = 1.0, len
 def at_rest() -> Motion:
     """Still, facing +x."""
     none = jnp.zeros((1, N_NERVES))
-    return Motion(jnp.full((1, 2), 32.0), jnp.zeros((1, 2)), jnp.zeros(1), jnp.zeros(1), none, none, jnp.zeros(1))
+    return Motion(jnp.full((1, 2), 32.0), jnp.zeros((1, 2)), jnp.zeros(1), jnp.zeros(1), none, none, jnp.zeros(1), jnp.zeros((1, N_PARTS)), jnp.zeros((1, N_PARTS)))
 
 
-def spore(fin: float = 1.0, radius: float = 1.0, hard: bool = False, length: float = 1.0, armour: float = 0.0) -> tuple[Body, Motion]:
+def spore(fin: float = 1.0, radius: float = 1.0, hard: bool = False, length: float = 1.0, armour: float = 0.0, hinge: float = 1.0) -> tuple[Body, Motion]:
     """One spore facing +x with a limb at each side, on nerves 1 and 2."""
     made_of = {"width": 0.0, "tissue": (0.3, 0.7, 0.0, 0.0, 0.0, 0.0)} if hard else {}
-    return limbs({"size": fin, **made_of}, radius=radius, length=length, armour=armour), at_rest()
+    return limbs({"size": fin, "hinge": hinge, **made_of}, radius=radius, length=length, armour=armour), at_rest()
 
 
 def travel(
@@ -55,7 +58,7 @@ def travel(
 
     def one(motion: Motion, _: None) -> tuple[Motion, tuple[jax.Array, jax.Array, jax.Array]]:
         motion, _, work, _, _ = swim(
-            body, alive, motion, efforts, jnp.array([steer]), ux, still, jnp.zeros((1, 2)), jnp.array([strength]), CONFIG
+            body, alive, motion, pose(body, motion, CONFIG), efforts, jnp.array([steer]), ux, still, UNTOUCHED, UNLOADED, jnp.array([strength]), CONFIG
         )
         return motion, (motion.velocity[0], motion.spin[0], work[0])
 
@@ -67,7 +70,7 @@ def test_even_strokes_swim_straight_and_uneven_ones_turn() -> None:
     forward, turned, work = travel(*spore(), (1.0, 1.0))
     assert forward[0] > 5 and abs(forward[1]) < 0.3 * forward[0] and abs(turned) < 0.6
     assert work > 0
-    backward, _, _ = travel(*spore(), (-1.0, -1.0))
+    backward, _, _ = travel(*spore(hinge=-1.0), (1.0, 1.0))  # hairs that give the other way
     assert backward[0] < -5
     _, left_fin_only, _ = travel(*spore(), (1.0, 0.0))
     _, right_fin_only, _ = travel(*spore(), (0.0, 1.0))
@@ -80,7 +83,43 @@ def test_limbs_and_muscle_decide_speed() -> None:
     assert travel(*spore(fin=2.0), (1.0, 1.0))[0][0] > 1.2 * normal
     assert travel(*spore(hard=True), (1.0, 1.0))[0][0] < 0.2 * normal  # what makes a good spike makes a poor paddle
     assert travel(*spore(fin=0.0), (1.0, 1.0))[0][0] == 0
-    assert travel(*spore(), (1.0, 1.0), strength=1.5)[0][0] > 1.2 * normal
+    assert travel(*spore(), (1.0, 1.0), strength=0.5)[0][0] < 0.7 * normal
+
+
+def test_the_joint_solver_solves() -> None:
+    root = np.random.default_rng(0).normal(size=(5, N_PARTS, N_PARTS))
+    matrix = root @ root.transpose(0, 2, 1) + 0.5 * np.eye(N_PARTS)
+    wanted = np.random.default_rng(1).normal(size=(5, N_PARTS))
+    np.testing.assert_allclose(solve(jnp.array(matrix), jnp.array(wanted)), np.linalg.solve(matrix, wanted[..., None])[..., 0], rtol=2e-2, atol=2e-3)
+
+
+def swing(tissue: tuple[float, ...]) -> float:
+    """How far a limb swings in all, at full effort."""
+    body, motion, efforts, still = limbs({"mirror": 0.0, "size": 1.0, "tissue": tissue}), at_rest(), jnp.ones((1, N_NERVES)), jnp.zeros(SHAPE)
+
+    def one(motion: Motion, _: None) -> tuple[Motion, jax.Array]:
+        motion = swim(body, jnp.ones(1, bool), motion, pose(body, motion, CONFIG), efforts, jnp.zeros(1), still, still, UNTOUCHED, UNLOADED, jnp.ones(1), CONFIG)[0]
+        return motion, motion.angle[0, 0]
+
+    _, angles = jax.lax.scan(one, motion, None, length=300)
+    return float(angles[100:].max() - angles[100:].min())
+
+
+def test_a_weak_muscle_or_a_stiff_joint_swings_less() -> None:
+    """Nothing sets the swing: it is what the muscle manages against the water and the spring of the joint."""
+    usual = swing((0.8, 0.0, 0.2, 0.0, 0.0, 0.0))
+    assert 0.5 < usual < 2 * (CONFIG.joint_range + 0.5)
+    assert swing((0.05, 0.0, 0.95, 0.0, 0.0, 0.0)) < 0.6 * usual
+    assert swing((0.3, 0.7, 0.0, 0.0, 0.0, 0.0)) < 0.5 * usual
+
+
+def test_a_limb_without_muscle_trails_in_the_current() -> None:
+    body, still = limbs({"mirror": 0.0, "size": 2.0, "tissue": (0.0, 0.0, 0.0, 1.0, 0.0, 0.0), "hinge": 0.0}), jnp.zeros(SHAPE)
+    motion, ux = at_rest(), jnp.full(SHAPE, 0.05)
+    for _ in range(150):
+        moved = swim(body, jnp.ones(1, bool), motion, pose(body, motion, CONFIG), jnp.zeros((1, N_NERVES)), jnp.zeros(1), ux, still, UNTOUCHED, UNLOADED, jnp.ones(1), CONFIG)[0]
+        motion = motion._replace(angle=moved.angle, rate=moved.rate)  # the trunk is held still
+    assert float(motion.angle[0, 0]) < -0.15  # it stands up on the left, so the current from the tail bends it towards the nose
 
 
 def test_armour_slows_swimming_and_turning() -> None:
@@ -106,7 +145,7 @@ def test_long_bodies_glide_forward_but_not_sideways_and_are_slow_to_turn() -> No
         body, motion = spore(length=length)
         return abs(travel(body, motion, (1.0, 0.0), n=300)[1])
 
-    assert turning(2.5) < 0.9 * turning(1.0)
+    assert turning(2.5) < 0.95 * turning(1.0)
 
 
 def test_shape_and_growth_keep_their_meaning() -> None:
@@ -160,11 +199,11 @@ def test_tissue_and_width_decide_what_a_piece_can_do() -> None:
     assert float(sharpness(needle)[0, 0]) > 0.95 and float(sharpness(blade)[0, 0]) == 0 and float(sharpness(soft)[0, 0]) < 0.05
     rowing = {"size": 1.0, "nerves": (0, 0)}
     soft_oar, hard_oar = (travel(limbs(rowing | {"tissue": t}), at_rest(), (1.0, 1.0))[0][0] for t in ((0.8, 0.0, 0.0, 0.0, 0.0, 0.0), (0.7, 0.7, 0.0, 0.0, 0.0, 0.0)))
-    assert soft_oar > 3 * hard_oar > 0  # a hard blade cannot fold, so it rows itself back again
+    assert soft_oar > 2 * hard_oar > 0  # a stiff blade swings less and has fewer hairs, so it rows itself back again
 
 
 def test_a_rippling_tail_swims_and_steers() -> None:
-    tail = limbs({"size": 1.0, "repeat": 3.0, "chain": 1.0, "mirror": 0.0, "place": np.pi, "lag": -1.0, "steer": 1.0}, length=1.8)
+    tail = limbs({"size": 1.0, "repeat": 3.0, "chain": 1.0, "mirror": 0.0, "place": np.pi, "lag": -1.0, "steer": 1.0, "hinge": 0.0}, length=1.8)
     moved, turned, _ = travel(tail, at_rest(), (1.0, 1.0))
     assert moved[0] > 5 and abs(turned) < 1.5
     one_way, other_way = (travel(tail, at_rest(), (1.0, 1.0), steer=way, n=300)[1] for way in (1.0, -1.0))
@@ -175,9 +214,10 @@ def test_a_jet_kicks_once_and_must_refill() -> None:
     config = CONFIG.model_copy(update={"jets": True})
     body = limbs({"size": 2.0, "mirror": 0.0, "place": np.pi, "tissue": (0.0, 0.0, 0.0, 0.0, 0.0, 1.0)})
     motion, still = at_rest()._replace(tank=jnp.ones((1, N_NERVES))), jnp.zeros(SHAPE)
+    full = jnp.ones((1, N_NERVES))
     speed, tank = [], []
     for _ in range(80):
-        motion, _, _, _, _ = swim(body, jnp.ones(1, bool), motion, jnp.ones((1, N_NERVES)), jnp.zeros(1), still, still, jnp.zeros((1, 2)), jnp.ones(1), config)
+        motion, _, _, _, _ = swim(body, jnp.ones(1, bool), motion, pose(body, motion, config), full, jnp.zeros(1), still, still, UNTOUCHED, UNLOADED, jnp.ones(1), config)
         speed.append(float(motion.velocity[0, 0]))
         tank.append(float(motion.tank[0, 0]))
     assert max(speed) > 0.05 and tank[40] == 0 and speed[-1] < 0.5 * max(speed)
@@ -188,9 +228,9 @@ def test_a_light_body_with_many_limbs_is_never_thrown_about() -> None:
     rows = {"size": 2.5, "repeat": 4.0, "step": 0.4, "place": 0.8, "tissue": (0.2, 0.0, 0.8, 0.0, 0.0, 0.0)}
     body, still = limbs(rows, {"size": 2.0, "onto": 0}, radius=0.3), jnp.zeros(SHAPE)
     for speed, effort, most in ((0.0, 1.0, 0.2), (0.3, 0.0, 0.31)):
-        motion = at_rest()._replace(velocity=jnp.array([[speed, 0.0]]))
+        motion, efforts = at_rest()._replace(velocity=jnp.array([[speed, 0.0]])), jnp.full((1, N_NERVES), effort)
         for _ in range(100):
-            motion, _, _, _, _ = swim(body, jnp.ones(1, bool), motion, jnp.full((1, N_NERVES), effort), jnp.ones(1), still, still, jnp.zeros((1, 2)), jnp.ones(1), CONFIG)
+            motion, _, _, _, _ = swim(body, jnp.ones(1, bool), motion, pose(body, motion, CONFIG), efforts, jnp.ones(1), still, still, UNTOUCHED, UNLOADED, jnp.ones(1), CONFIG)
             assert float(jnp.linalg.norm(motion.velocity)) < most
 
 

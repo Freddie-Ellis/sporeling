@@ -238,6 +238,209 @@ This finishes "The world that learnt to drift". Measured figures are from the sc
   copies of the most different ones, and 20% are new random spores. No family may supply more than a quarter.
 - **Next:** open. Checked in tests only when this was written. A live world was started from new random spores on 22 December, about 17:00.
 
+### The picture froze when zooming in
+- **Saw:** the live page stopped drawing as soon as the view was close to a dead body. The world itself kept running.
+- **Problem:** limbs gained sponge and glue that day, and the page did not pass those two on when drawing the dead. The error ended the drawing for good.
+- **Changed:** dead bodies carry both values. *Checked on the live page:* 60 zooms over 20 places, 269 dead bodies drawn close up, no errors.
+- **Next:** a running world keeps the page it started with, so it was stopped at about step 64,000 (seed 0) and a new one founded from its last snapshot. Only 2 families were
+  left by then, so the cap of a quarter each gave 30 founders from the old world and 30 new random ones, and none counted as "most different".
+
+### Why is it lying still?
+- **Saw:** spores stopping in the middle of fights, and no way to tell why. *Seen* by eye.
+- **Problem:** the page showed stamina as "Tiredness", which runs backwards, called a collapse "resting", and mentioned slowing down by choice only among a spore's wishes.
+  Diet, lost limbs, the share a child gets and what glue holds were not shown at all.
+- **Changed:** page only, no rule. The spore card has energy and stamina side by side at the top and says why a spore is still: collapsed, slowing down by choice, low on stamina,
+  held by glue, or hardly trying. The rest is grouped in tabs, with "Habits" for the newer things. An error in one frame no longer ends the drawing for good.
+- **Next:** a running world keeps its old page, so this shows from the next start of the live world.
+
+### Two worlds died when one light went out
+- **Saw:** worlds 1 and 2 of the live run (seed 0, `20261222-170304-seed0`) both ended "by step 112,000". That is only when the check runs, every 8,000 steps: the last spores died
+  at about step 111,800 and 106,000.
+- **Cause:** most spores lived in one crowd fed by one sunlit spot, and that spot went out. *Measured* by replaying the spots from the saved worlds, which gives the next snapshot
+  exactly (`runs/ingredients/spots.py`): in world 1 it went out at step 100,584 (69 of 120 spores were within 30 cells of it at step 96,000), in world 2 at step 88,160 (48 of 58
+  at step 88,000). Food eaten then fell by about 99% within 2,000 steps, and births stopped. There was plenty of food at the other spots, but the replacement lit up 54 and 77
+  cells from where the nearest spore had been.
+- **Not the cause:** the season (midsummer was at step 96,000), lost matter (the total stays 7,373) or matter locked in buildings (about 0.5% in world 2).
+- **Next:** open, no rule changed. Idea, untested: let a spot fade over about 10,000 steps while its replacement brightens within about 30 cells.
+
+### Swimming against the current
+- **Saw:** at the start of world 4, spore 54 began near drifting food and a patch of light, clearly tried to swim against the current to stay with the light, could not, and ran
+  out of energy. *Seen* by eye by Freddie, not measured.
+- **Looked up afterwards:** world 4 (run `20261222-170304-seed0`, round 4) was worked out again on the CPU from its first saved moment. That is close to what happened, not exact: at
+  step 8,000, 105 of the 119 spores alive in the real run were alive in both. *Measured there:* for its first 2,000 steps the water around spore 54 moved at 1.1 to 1.7 cells per 100
+  steps, and it swam through the water at 0.1 to 1.2. Its energy was gone by step 2,000. In both versions it was still alive with almost none at step 8,000; in the real run it was dead by 16,000.
+- **Are currents too strong?** At the start of a world, yes for most: over the first 8,000 steps an awake spore was slower than the water around it 65% of the time (swimming 0.31 in the
+  middle, water 0.49). Later the water is much calmer. Every new world starts with fast water that dies down: in all five worlds of this run the middle speed was 1.0 to 1.1 at step 0,
+  0.30 to 0.46 at step 8,000 and, in the four that got that far, 0.14 to 0.20 at step 40,000. *Measured* from the saved moments, one seed per world.
+- **Next:** open, no rule changed. The stirring starts at full strength but its push does not keep the water at that speed. So founders meet currents that no later spore does.
+  Either start the water calm, or push hard enough to hold the speed. `TODO:` Freddie to choose.
+- Scripts: `runs/flow-view/` (`track.py`, `an.py`, `calm.py`).
+
+### The flow drawn as aerodynamics
+- **Saw:** the water was shown as "Swirl" or a plain blue haze. Freddie asked for speed contours and streamlines.
+- **Changed:** page only, no rule. "Flow speed" is now the first view: filled contours in ten even steps of one blue, with a colour bar in cells per 100 steps (the unit on the spore
+  card), and evenly spaced streamlines with arrowheads, drawn across the world's edges and around rock. Food and the edges of the sunlight are drawn on top. Swirl stays, with streamlines.
+- **The colour bar** ends at 0.25, 0.5, 1, 2, 4 or 8 and only changes when the flow has clearly outgrown it, because the water at the start of a world is several times faster than later.
+- **Data:** the flow is now sent as a share of each moment's fastest flow, so slow water keeps its detail and fast water is no longer cut off. The old speed layer is no longer sent, so a
+  frame is about 10 KB smaller.
+- **Didn't work:** the first version was jagged close up and scribbled where the water stands still. Lines are now curves, and stop at a sharp turn or once round an eddy.
+- **Next:** a running world keeps its old page, so this shows from the next start of the live world.
+
+### The first good swimmer: spore 53 of world 7
+![Spore 53 with the trail of its journey](images/2026-12-22-world7-spore53.png)
+
+- **Saw:** a spore that travelled far, had young and died. *Watched* on 22 December, about 17:49, in world 7 of the live run (seed 0, `20261222-170304-seed0`).
+- **What it was:** one of the 12 new random founders, so it had no parents. *Measured* from the saves: a trunk 1.8 times longer than wide and two slim limbs of three pieces each,
+  73% muscle, both on one nerve, so they beat together. They grow beside the nose, and it swims tail first with the limbs trailing. Its brain had 6 core neurons.
+- **How fast:** 4.9 cells per 100 steps through the water. The median of the others was 0.36 and the next best 2.1. *Measured* by continuing the world's first save on the CPU for
+  2,880 steps. That is not an exact replay, and it is one run.
+- **Born, not learned:** with learning switched off and the same start, it swam at 4.6 (3,480 steps, one run). Its connections had hardly changed by step 8,000.
+- **Not heading for food:** in both runs it left the lit patch it started beside, 7 cells away, and ended about 35 cells from the nearest one.
+- **The end:** two young, 138 and 141, born at steps 4,512 and 4,624. At step 8,000 all three had collapsed without energy, 53 unwounded. By step 16,000 all three were dead, almost certainly
+  starved. Its genes were among the 32 longest-lived until step 24,000 but were pushed out by 32,000, so they will not found the next world. They are kept in `runs/notable/`.
+- **Didn't work:** fast swimming alone. It spent its energy crossing dark, empty water.
+- **Next:** open. The figures come from `runs/ingredients/notable.py`.
+
+### Brains without a core
+- **Saw:** Freddie noticed brains nearing 0 neurons, with senses going straight to actions.
+- **True, and sudden:** in the live run (`20261222-170304-seed0`) core neurons averaged 5.5 at the start of world 1 and 1.2 to 4.0 at the start of worlds 2 to 7. They reached 0 in
+  every world, by a quarter to halfway through. *Measured.* What stays is about 1,080 connections and the small shared networks for eyes, noses, pieces and actions, which the Brain tab does not draw.
+- **One family:** in the run before (`20261222-165451-seed0`), 681 of the 684 spores born without core neurons descend from one founder, spore 18. Lines without them had about twice as many
+  children each. Whether that is because of the missing core or of something else they inherited is unknown.
+- **Not the cause:** energy (spores without a core have as many connections or more) or lopsided mutation (-0.003 neurons per birth over 5,666 births). In the ten worlds of
+  `20261222-133004-seed0`, under the older rules, neurons rose from 9 to between 15 and 20.
+- **A one-way door:** by the mutation rules, a line that has lost its last core neuron can never grow one again.
+- **Next:** put off by Freddie; both ideas are in [future.md](future.md). The live run was ended on 22 December, about 18:13, in world 11. Scripts: `runs/brain-review/shrinking*.py`.
+
+### A look back over ten worlds
+![Six spores from the run, at one scale](images/2026-12-22-ten-worlds-spores.png)
+
+The live run `20261222-170304-seed0`, worlds 1 to 10 and part of 11, read from its saves without running anything on. One run, so one history. Spore numbers are the page's. *Measured*
+unless it says otherwise; scripts in `runs/finds/`.
+
+- **Nearly everyone descends from one spore: number 71 of world 1.** Its family was a loser there: 1% of the births, and gone by step 40,000, when family 8 held the whole world. But 71 lived
+  long enough to be remembered, and got 12 of the 60 founder places in world 2. From world 3 on its line had 97% of all births (4,149 of 4,267). Traced by matching inborn
+  connections: a founder shares about 88% of them exactly with the spore it came from, and none with strangers. Followed through the parent that divides, so genes mixed in by glue are not counted.
+- **New random founders never last.** In worlds 3 to 11, 120 of them had 118 births between them, and none of their families was alive in any save from step 40,000 on. Within a world, one family
+  was left at the end of all ten. The cap of a quarter per family starts afresh in every world, so it does not see that all the families are the same line.
+- **All ten worlds died the same way:** a spot of light went out under the crowd. The fatal spots held 43% to 100% of the living at the save before, over 70% in eight of the ten, and the last spore died about 10,000 to
+  30,000 steps later.
+
+  | World | Spot goes out at step | Spores on it, of those alive | Last spore dead by |
+  |---|---|---|---|
+  | 1 | 100,584 | 69 of 120 | 111,800 |
+  | 2 | 88,160 | 48 of 58 | 106,000 |
+  | 3 | 146,344 | 21 of 22 | 156,000 |
+  | 4 | 68,136 | 57 of 62 | 88,600 |
+  | 5 | 40,928 | 49 of 54 | 57,400 |
+  | 6 | 39,552 | 54 of 74 | 55,800 |
+  | 7 | 74,616, after two others | 40 of 93 | 104,200 |
+  | 8 | 56,272 | 27 of 27 | 68,200 |
+  | 9 | 61,984 | 64 of 71 | 82,200 |
+  | 10 | 46,072 | 35 of 39 | 57,600 |
+
+  Counts are from the save before, up to 8,000 steps earlier. That the light is the cause is an inference from the timing and from food eaten, which fell with it.
+- **World 3 came back from a single spore.** Number 891 was the only one alive from step 132,400 to 133,800. It then had 892, which had 893, and by step 146,800 there were 39, all from 891. Then their light
+  went out too. It was the longest world.
+- **Most young, and nothing to show for it:** spore 43 of world 2, a small random newcomer with four short limb pieces, had 33 young by step 25,240, the most of the run. Only 3 of them bred, and its family was
+  gone by step 48,000. Of the 26 a save caught, the middle one was 12% of full size when first seen, and 14 were out of energy. Compare spore 80 of world 9: 17 young, and every spore alive there at step 64,000 came from it.
+- **Nobody lived on meat.** The dead gave about 2% to 3% of the energy eaten in every world. Spores with mostly meat-eating guts still lived on plants: spore 625 of world 2, 60% meat gut, had 4 young and ate 80 units
+  of plants. How much meat one spore ate is not saved, so this rests on world totals and on plants eaten.
+- **Bodies are getting longer, perhaps by chance.** The line's founders had trunks 1.1 to 1.2 times longer than wide in worlds 2 to 7, then 1.45, 1.56, 1.73 and 1.88 in worlds 8 to 11. It is one line, so this
+  may be drift. Whether it helps them swim was not checked.
+- **Next:** open, no rule changed. Two ideas, untested: count a line across worlds when capping families, and let spots fade slowly instead of going out.
+
+### Starving beside the dead
+- **Saw:** Freddie noticed spores starving among carcasses without eating them. *Seen* by eye, then measured in every save after the first of all 11 worlds of `20261222-170304-seed0`,
+  with that run's own rules, without running anything on (`runs/finds/hungry*.py`). A starving spore here is one that has collapsed or has under 10% energy.
+- **It is common, and there was enough to eat:** 1,367 starving spores had a carcass worth at least a quarter of their reserve, enough to wake, within 4 cells of the mouth. 983 had already collapsed.
+  A carcass keeps almost no leftover energy when its owner starved (about 2% of its value), but the body itself is worth eating.
+- **What stopped them:** eating the dead needs no bite, only the mouth over the carcass. In 51% the mouth was not on it, in 24% it was but fed too slowly, 16% had a gut that gets under 15% from flesh, and 9% were
+  eating fast enough. Collapsed spores cannot move and eat at 15% speed; with the mouth on the richest spot, about 80% of them would have woken in time (an estimate that ignores rot).
+- **Finding it is hard:** eyes see spores, not carcasses. Collapsed spores smell the same as the dead, and gave off about 44% of all flesh smell. The smell pointed only roughly at the carcass (0.54 in the
+  middle, where 1 is straight). Taking the flesh smell away hardly changed what the limbs of hungry spores did (0.007, where a usual effort is 0.48), so brains barely use it.
+- **Next:** open, no rule changed. Idea, untested: let the bite a spore already chooses also tear at a carcass, reaching about 3 cells and eating faster. 68% of those 1,367 had a quarter of a reserve within 3 cells,
+  against 20% within 1.5.
+
+### Light that no longer decides everything
+- **Saw:** all ten worlds died when one spot of light went out ("A look back over ten worlds"). Freddie suggested making the spots much weaker.
+- **Changed:** 20 spots of size 6 at half brightness instead of 10 of size 8 at full, plus a dim background, brightest in the shallows and none in the deeps. The total is about the
+  same (mean light 0.10 both ways, worked out from 12 random landscapes). A spot no longer goes out at once: it fades over 10,000 steps while a new one brightens two of its sizes
+  further on, the way it was drifting. Dark food gives half as much energy again and gets more of the waste, and carcasses rot half as fast.
+- **Before and after** (`runs/lights/compare.py`, full size, evolved founders of world 10, 5,000 decisions, seeds 0 and 1). *Measured*, before the carcass bite and the changes to dark food and carcasses:
+
+  | | Before | After |
+  |---|---|---|
+  | Light food grown by the strongest spot | 25%, 27% | 5%, 5% |
+  | Light food eaten at the busiest spot | 36%, 47% | 21%, 15% |
+  | Alive at the end | 120, 16 | 64, 24 |
+  | Energy eaten in all | 321, 412 | 208, 175 |
+  | Energy gained per 1,000 steps, faster and slower half | +0.066 and +0.015, +0.049 and -0.001 | +0.033 and +0.001, +0.020 and -0.011 |
+
+- **Staying still does not pay:** slower spores gained about nothing. Switching off the limbs of every second spore cost them most of their gain in seed 0 (+0.001 against +0.029, 27 each); in seed 1 too few were left.
+- **Hand-over:** in two worlds, 24 spores were near 5 spots that began to fade; 75% were alive 10,000 steps later, and 83% of those were still eating. Near steady spots it was 55% and 86%. Few had
+  moved to the new spot (6%), so they lived on other food. A small sample (`runs/lights/handover.py`).
+- **A harder world:** the same light spread thinner feeds fewer spores. From random spores (`quick.py`, 4 worlds, 1,500 decisions) 12 of 30 were left on average (30, 11, 6, 2), against 18 (36, 12, 23, 0) with the old light.
+- **Didn't work:** dark food and carcasses still matter little: 2% to 3% and 1% to 2% of the energy eaten, with their settings raised.
+- **Next:** watch the live world. If worlds die out early, raise `sun_light` or `daylight`.
+
+### A family limit that remembers
+- **Problem:** the limit of a quarter per family started afresh in each world, so one line got 97% of the births.
+- **Changed:** a family is now a line of descent that keeps its number from world to world, saved with the founders and in `births.csv`. Half of the places the limit leaves empty go to the most different spores of
+  other families, the rest to new random ones.
+- **Checked:** in a test where one line holds 17 of the 20 living in each of four worlds in a row, it gets 5 of 20 places every time. Not yet seen over evolved worlds.
+- **Next:** founders saved before this do not load, so the next live world starts from random spores.
+
+### A bite that tears at the dead
+- **Problem:** "Starving beside the dead": food was near, but the mouth was not on it or fed too slowly.
+- **Changed:** a chosen bite also takes carcass from a wedge reaching 3 cells in front of the mouth. It costs what a bite costs, the gut still counts, and a collapsed spore cannot do it.
+- **Checked:** one hungry spore with a carcass almost 3 cells ahead gets it by biting and next to nothing otherwise, and no matter is made or lost. In the quick test above, the dead still gave only 0.7% of the energy
+  eaten; those were random spores, which have had no time to evolve it.
+- **Next:** open. See whether scavengers appear in the live world.
+- **Page:** the card says "Tearing at a carcass", and "Hurt by thick scent" instead of "Under attack" when nobody is attacking. Clicking a dead body selects it; before, only living spores could be clicked.
+
+### Water that starts calm
+- **Saw:** the water seemed to move far more than the spores. *Seen* by eye by Freddie, then *measured* on worlds 1 to 3 of run `20261222-190821-seed0` (12 saved moments, played on for 480 steps each on the CPU).
+  Middle values, in cells per 100 steps:
+  - Step 0: water 1.05 to 1.10, spores' net swimming 0.14 to 0.30. Step 8,000: 0.34 to 0.37 and 0.19 to 0.43. From step 40,000: 0.11 to 0.19 and 0.16 to 0.57.
+  - In settled worlds with about 120 spores, strokes put 3 to 35 times more power into the water than the stirring. Spores wobble much faster than they travel.
+- **Problem:** founders are swept about by water no later spore meets. And the page rescaled its colours as the water slowed and drew every flow line equally bold, so slow water looked fast.
+- **Changed:** `start_flow` 0.2: a new world starts with the stirring pattern at a fifth of its speed. The page's colour scale is fixed at 0 to 2 cells per 100 steps, and no flow lines are drawn below 0.1.
+  `current` stays 0.01.
+- **Checked:** before the change, the same three starts were run for 4,000 steps both ways, with the rules from before the newest changes to touching. The slowed water stayed at 0.26 to 0.27, against 0.62 to 0.77.
+  Starved: 0, 4 and 1 with the slow start, 6, 2 and 1 with the fast one. Over 800 steps, spores that could beat ate 4 to 7% less in slow water, and spores kept still 7 to 14% less.
+- **Next:** open. Not seen over a whole world, nor with the newest physics.
+- **Not adopted:** half as much stirring. Tried for 2,000 steps, it made no clear difference to the spores.
+
+### Touching that can turn a body
+- **Saw:** Freddie asked for physics as realistic as possible. *Read* in the code: every bump, shove and pull of glue acted on the middle of a spore, so nothing but water could turn one, and limbs went
+  straight through rock.
+- **Problem:** no wrestling, no knocking a long body round, no pushing off a wall. A spore holding rock with one tip was braked as a whole instead of swinging from it.
+- **Changed:** pushes act where they touch, square to the edge of the trunk. Rock and built matter stop the middle and tip of every limb piece. Glue on rock holds the tip, not the body. Muscles pay for pushing
+  on what they touch.
+- **Checked:** random close pairs neither gain nor lose motion or spin, in small scenes a limb is stopped at rock and turns or levers the body away, and a held tip stays while the body swings.
+  Moving a full world takes about 6% longer (T500, two timings each way). Quick test, four seeds of random spores: 8.5 alive at the end against 12.0, 3.5 killed against 2.2 and 43 births against 48. Seeds
+  vary far more than that, so it only shows that nothing broke.
+- **Along the way:** the test that swimming conserves momentum failed at its old limit. The leak was there before too (0.010 with the old rules, seed 1). It appeared only once spores had split, which fits the
+  known approximation about growing children. The test now stops anyone from splitting, and passes at a limit five times tighter.
+- **Next:** limbs still follow a set swing, so a weak muscle can push a body off rock. Real joints with muscles of limited strength come next.
+
+### Joints and muscles with limited strength
+- **Problem:** a limb swept a set angle whatever stood in its way, and folded on the way back because a rule said so. Freddie agreed to replace both, aiming for pond creatures of about a millimetre.
+- **Changed:** each piece hangs on a springy joint, turned by a muscle of limited strength that pulls less the faster it shortens. All joints of a body are solved for together with the water and whatever
+  they touch. Instead of the folding rule, a gene grows hairs along one edge of a piece, which open one way and lie flat the other. Negative effort now runs the rhythm backwards. The rule that slowed long limbs is gone.
+- **Checked:** *measured* on single swimmers built by hand, in still water on the CPU, in cells per 100 steps, with joints a little freer (1.2 radians) than now (1.0). A rower with hairs does 3.1 at a quarter of full effort and 4.9 at full.
+  The same rower without hairs does 0.9 at both. A rippling tail does 1.5 and 5.4. The old rules gave 3.5 for the rower and 5.6 for the tail, at a quarter.
+  Moving a full world takes about 7% longer (T500).
+- **Retuned:** with the first settings, 3.0 random spores were alive at the end of the quick test, against 8.5 before. Three changes brought it back: a random spore's hairs all open the same way,
+  and holding a pull and doing work cost less (`hold_cost` 0.002, `work_cost` 0.01 to 0.007, `sprint_cost` 0.05 to 0.035). Now 7.0 of 30 are alive (20, 3, 4 and 1, so
+  the seeds differ widely), with 45 births and 3.5 killed, against 8.5, 43 and 3.5 before. They swim more slowly, 0.0061 cells a step against 0.0090.
+- **Tests:** some limits moved because the world changed. A soft oar rows at least twice as far as a hard one (it was three times), a long body turns at least 5% less (it was 10%), and a sprint leaves the median spore
+  at least 20% tired (it was 30%). Extra muscle strength adds little speed in a strong rower, because its limbs already swing to the end of their joints, so the test now checks that weak muscles are slower.
+- **Didn't work:** running a tail backwards barely moves it, 1.2 the other way at half effort.
+- **Cost:** genes and saved worlds from before cannot be loaded any more. New worlds have to start from random spores.
+- **Next:** open. No world has been run with this yet, so what evolution makes of hairs and joints is unknown.
+
 ## Adding an entry
 
 Add it under the day's date when a change to the world is finished, including one that failed or was dropped. Keep it to a few lines:

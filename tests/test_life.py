@@ -179,7 +179,7 @@ def test_a_full_spore_leaves_a_carcass_for_later() -> None:
     world = create(jax.random.key(0), CONFIG)
     world = world._replace(carcass=jnp.full_like(world.food, 0.2))
     full = world._replace(spores=world.spores._replace(energy=reserve(present_body(world.spores, CONFIG), CONFIG)))
-    assert float(_eat(full, STILL, WISH, CONFIG)[1].flesh[:5].sum()) == 0 < float(_eat(world, STILL, WISH, CONFIG)[1].flesh[:5].min())
+    assert float(_eat(full, STILL, WISH, 0 * WISH, CONFIG)[1].flesh[:5].sum()) == 0 < float(_eat(world, STILL, WISH, 0 * WISH, CONFIG)[1].flesh[:5].min())
 
 
 def test_carcasses_are_eaten_at_the_mouth_and_plants_under_the_body() -> None:
@@ -190,9 +190,32 @@ def test_carcasses_are_eaten_at_the_mouth_and_plants_under_the_body() -> None:
     ahead = 20.0 + float(half_axes(present_body(world.spores, CONFIG))[0][0])
     across = jnp.arange(CONFIG.nx)[None, :] * jnp.ones((CONFIG.ny, 1))
     fields = [jnp.where(near, 0.2, 0.0) for near in (across > ahead, across < 20.0)]  # past the lips, and behind the middle
-    meals = [_eat(world._replace(food=field, carcass=field), STILL, WISH, CONFIG)[1] for field in fields]
+    meals = [_eat(world._replace(food=field, carcass=field), STILL, WISH, 0 * WISH, CONFIG)[1] for field in fields]
     plants, meat = ([float(getattr(meal, kind)[0]) for meal in meals] for kind in ("light", "flesh"))
     assert meat[0] > 0 == meat[1] and plants[1] > 0
+
+
+def test_a_chosen_bite_reaches_a_carcass_that_the_mouth_is_not_on() -> None:
+    """One hungry spore, a carcass almost 3 cells in front of its mouth: only a bite gets any of it, and nothing is made or lost."""
+    config = CONFIG.model_copy(update={"carcass_decay": 0.0, "built_decay": 0.0})
+    world = with_gut(create(jax.random.key(0), config), 1.0)
+    motion = world.spores.motion._replace(position=world.spores.motion.position.at[0].set(jnp.array([20.0, 20.0])), heading=0 * world.spores.motion.heading)
+    world = world._replace(spores=world.spores._replace(alive=world.spores.alive.at[1:].set(False), motion=motion, energy=0.1 * world.spores.energy))
+    y, x = jnp.mgrid[: config.ny, : config.nx]
+    mouth = 20.0 + float(half_axes(present_body(world.spores, config))[0][0])
+    ahead = lambda gap: world._replace(carcass=jnp.where(jnp.hypot(x - mouth - gap, y - 20) < 0.9, 0.2, 0.0), fat=0 * world.food)  # noqa: E731
+    eats = lambda start, bite: _eat(start, STILL, WISH, bite * WISH, config)  # noqa: E731
+    near, far = ahead(2.8), ahead(5.5)
+    after, meal = eats(near, 1.0)
+    # what can seep in without biting, through the averaging over cells, is next to nothing
+    assert float(meal.flesh[0]) > 0.02 and float(meal.flesh[0]) > 20 * float(eats(near, 0.0)[1].flesh[0])
+    assert float(eats(far, 1.0)[1].flesh[0]) == 0 == float(eats(ahead(-5.0), 1.0)[1].flesh[0])
+    held = lambda w: float((w.food + w.dark_food + w.waste + w.nutrients + w.built + w.carcass).sum() + w.spores.flesh[0])  # noqa: E731
+    assert held(after) == pytest.approx(held(near), rel=1e-5)
+    # with a carcass at the mouth it is more than twice as fast, and a gut for plants gets less
+    under = ahead(1.0)
+    assert float(eats(under, 1.0)[1].flesh[0]) > 2 * float(eats(under, 0.0)[1].flesh[0])
+    assert float(eats(with_gut(near, 0.0), 1.0)[1].flesh[0]) < 0.5 * float(meal.flesh[0])
 
 
 def test_a_wound_smells_and_slows_the_beat() -> None:
@@ -293,7 +316,7 @@ REGIONS = WorldConfig(**(PLAIN | dict(regions_x=2, regions_y=2, nx=128, ny=128, 
 def test_survivors_return_to_the_region_they_came_from() -> None:
     genes = random_genes(jax.random.key(0), 6, REGIONS)
     genes = genes._replace(hue=jnp.array([0.0, 0.1, 0.2, 0.3, 0.4, 0.5]))
-    founders = Founders(genes, jnp.array([2, 0, 2, 1, 0, 0]))  # nobody comes from region 3
+    founders = Founders(genes, jnp.array([2, 0, 2, 1, 0, 0]), jnp.arange(6))  # nobody comes from region 3
     world = create(jax.random.key(1), REGIONS.model_copy(update={"mutation": 0.0}), founders)
     region = np.asarray(region_of(world.spores.motion.position, REGIONS))
     hue = np.asarray(world.spores.genes.hue).round(1)

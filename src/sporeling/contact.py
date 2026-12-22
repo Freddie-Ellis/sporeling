@@ -5,7 +5,7 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
-from sporeling.body import MAX_FIN, MAX_LENGTH, MAX_RADIUS, MAX_REACH, N_PARTS, Body, Motion, Pose, direction, half_axes, pose, sharpness
+from sporeling.body import MAX_FIN, MAX_LENGTH, MAX_RADIUS, MAX_REACH, N_PARTS, Body, Load, Motion, Pose, Push, cross, direction, half_axes, pose, push_at, sharpness
 from sporeling.config import WorldConfig
 from sporeling.grid import add_at
 
@@ -83,6 +83,17 @@ def _edge(body: Body, heading: jax.Array, index: jax.Array, way: jax.Array) -> j
     return a * b / jnp.sqrt((b * ahead) ** 2 + (a * left) ** 2 + 1e-9)
 
 
+def _facing(body: Body, heading: jax.Array, index: jax.Array, way: jax.Array) -> jax.Array:
+    """Which way the edge of the trunks at `index` faces where unit vectors from their middles cross it, as unit vectors.
+
+    On a long trunk that is not the way from its middle, so a push on its side, away from the middle, turns it.
+    """
+    a, b = (axis[index][..., None] for axis in half_axes(body))
+    ahead, left = direction(heading[index]), direction(heading[index] + jnp.pi / 2)
+    out = (way * ahead).sum(axis=-1, keepdims=True) / a**2 * ahead + (way * left).sum(axis=-1, keepdims=True) / b**2 * left
+    return out / jnp.maximum(jnp.linalg.norm(out, axis=-1, keepdims=True), 1e-9)
+
+
 def _pick(tree: Body, index: jax.Array) -> Body:
     return jax.tree.map(lambda leaf: leaf[index], tree)
 
@@ -94,13 +105,17 @@ def touching_distance(body: Body, heading: jax.Array, near: Near, way: jax.Array
     return reach_towards(body, heading, way) + theirs
 
 
-def push_apart(body: Body, position: jax.Array, heading: jax.Array, near: Near, config: WorldConfig) -> jax.Array:
-    """Force on each spore from the trunks overlapping its own; each pair pushes equally and oppositely."""
+def push_apart(body: Body, position: jax.Array, heading: jax.Array, near: Near, config: WorldConfig) -> Push:
+    """Push on each spore from the trunks overlapping its own; each pair pushes equally and oppositely at the same place."""
     gap = apart(position[:, None], position[near.index], config)
     distance = jnp.maximum(jnp.linalg.norm(gap, axis=-1), 1e-3)
     way = gap / distance[..., None]
-    overlap = jnp.maximum(touching_distance(body, heading, near, -way) - distance, 0) * near.real
-    return (config.stiffness * overlap[..., None] * way).sum(axis=1)
+    own = jnp.broadcast_to(jnp.arange(config.n_spores)[:, None], near.index.shape)
+    reach = _edge(body, heading, own, -way)
+    overlap = jnp.maximum(reach + _edge(body, heading, near.index, way) - distance, 0) * near.real
+    away = _facing(body, heading, near.index, way) - _facing(body, heading, own, -way)  # halfway between how both edges face
+    away /= jnp.maximum(jnp.linalg.norm(away, axis=-1, keepdims=True), 1e-9)
+    return push_at(config.stiffness * overlap[..., None] * away, -(reach - overlap / 2)[..., None] * way)
 
 
 def gap_to(body: Body, position: jax.Array, heading: jax.Array, index: jax.Array, points: jax.Array, config: WorldConfig) -> tuple[jax.Array, jax.Array]:
@@ -131,17 +146,23 @@ def against(
 
 def hold_on(
     body: Body, position: jax.Array, heading: jax.Array, offsets: jax.Array, held: jax.Array, grip: jax.Array, config: WorldConfig
-) -> jax.Array:
-    """Force on each spore from glue: a tip and the edge of the trunk it holds are pulled together once a gap opens
-    between them, equally both ways. `offsets` are the tips from the middle of their trunk, `held` is as `against` gives it."""
+) -> tuple[Load, Push]:
+    """Pull of glue on every tip, and the push on the trunks held: they are pulled together once a gap opens
+    between them, equally both ways. `offsets` are the tips from the middle of their trunk, `held` is as `against` gives it.
+
+    The pull is on the line through the middle of the trunk held, so it turns only the holder."""
     other = jnp.clip(held, 0, config.n_spores - 1)
     past, way = gap_to(body, position, heading, other, position[:, None] + offsets, config)
-    pull = (config.stick_strength * grip * ((held >= 0) & (held < config.n_spores)) * jnp.clip(past, 0, GLUE_REACH))[..., None] * way
-    return pull.sum(axis=1) - add_at((config.n_spores, 2), other, pull)
+    firm = config.stick_strength * grip * ((held >= 0) & (held < config.n_spores))
+    pull = (firm * jnp.clip(past, 0, GLUE_REACH))[..., None] * way
+    none = jnp.zeros_like(firm)
+    load = Load(jnp.concatenate([jnp.zeros_like(pull), pull], axis=1), jnp.concatenate([none, firm * (past > 0)], axis=1), jnp.zeros((none.shape[0], 2 * N_PARTS)))
+    return load, Push(-add_at((config.n_spores, 2), other, pull), jnp.zeros(config.n_spores))
 
 
-def limbs_apart(body: Body, position: jax.Array, heading: jax.Array, limbs: Pose, near: Near, config: WorldConfig) -> jax.Array:
-    """Force on each spore from limbs in the way of trunks and of other limbs, equal and opposite.
+def limbs_apart(body: Body, position: jax.Array, heading: jax.Array, limbs: Pose, near: Near, config: WorldConfig) -> tuple[Load, Push]:
+    """What the middle and then the tip of every part bear from trunks and other limbs in its way, and the
+    push on those trunks, equal and opposite.
 
     The middle and tip of each part push on trunks they are in, unless they are sharp and slide in. Two parts push on each other
     as discs round their middles.
@@ -151,8 +172,10 @@ def limbs_apart(body: Body, position: jax.Array, heading: jax.Array, limbs: Pose
     firm = jnp.tile((body.size > 0) * (1 - sharp), 2)
     others = jnp.broadcast_to(near.index[:, None], (*points.shape[:2], N_NEAR))
     past, way = gap_to(body, position, heading, others, points[:, :, None], config)
-    shove = (jnp.maximum(-past, 0) * near.real[:, None] * firm[..., None])[..., None] * way
-    push = add_at((n, 2), others, shove) - shove.sum(axis=(1, 2))
+    shove = -(jnp.maximum(-past, 0) * near.real[:, None] * firm[..., None])[..., None] * _facing(body, heading, others, -way)
+    places = apart(points[:, :, None], position[others], config)  # from the middle of the trunk pushed
+    on_trunks = Push(config.limb_push * add_at((n, 2), others, shove), config.limb_push * add_at((n,), others, cross(places, shove)))
+    on_limbs = -shove.sum(axis=2)
 
     middles = points[:, :N_PARTS]
     gap = apart(middles[:, :, None, None], middles[near.index][:, None], config)  # (n, N_PARTS, N_NEAR, N_PARTS, 2)
@@ -160,7 +183,10 @@ def limbs_apart(body: Body, position: jax.Array, heading: jax.Array, limbs: Pose
     room = 0.25 * (body.size[:, :, None, None] + body.size[near.index][:, None])
     both = (body.size[:, :, None, None] > 0) & (body.size[near.index][:, None] > 0) & near.real[:, None, :, None]
     meet = (jnp.maximum(room - distance, 0) * both / distance)[..., None] * gap
-    return config.limb_push * (push + meet.sum(axis=(1, 2, 3)))
+    # along the line between two middles, so it turns both spores by opposite amounts
+    force = config.limb_push * on_limbs.at[:, :N_PARTS].add(meet.sum(axis=(2, 3)))
+    pressed = ((past < 0) * near.real[:, None] * firm[..., None]).sum(axis=2).at[:, :N_PARTS].add((both & (room > distance)).sum(axis=(2, 3)))
+    return Load(force, config.limb_push * pressed, jnp.zeros_like(pressed)), on_trunks
 
 
 def _stabs(body: Body, motion: Motion, near: Near, config: WorldConfig) -> jax.Array:

@@ -43,6 +43,7 @@ class Limbs(NamedTuple):
     at_end: jax.Array  # above 0.5 it grows only on the last part of a chain, otherwise on every part
     width: jax.Array  # of each piece, 0 a needle and 1 a broad blade
     tissue: jax.Array  # (n, N_LIMBS, len(TISSUES)) how much of each, before they are made to add up to 1
+    hinge: jax.Array  # -1 to 1: above 0 its hairs hold the water on the way to the tail, below 0 on the way to the nose
     lag: jax.Array  # how far each repeat beats behind the one before, radians
     steer: jax.Array  # how far, and which way, it bends when the spore steers
     nerves: jax.Array  # (n, N_LIMBS, 2) which nerve drives it on the left and on the right
@@ -66,7 +67,7 @@ class Recipe(NamedTuple):
 
 def _random_limbs(key: jax.Array, shape: tuple[int, ...], config: WorldConfig) -> Limbs:
     """Unrelated limbs on the trunk: mostly mirrored pairs, now and then a row or a chain, of any width and tissue."""
-    keys = iter(jax.random.split(key, 16))
+    keys = iter(jax.random.split(key, 18))
     uniform = lambda low=0.0, high=1.0: jax.random.uniform(next(keys), shape, minval=low, maxval=high)  # noqa: E731
     left = jax.random.randint(next(keys), shape, 0, START_NERVES)
     apart = jax.random.uniform(next(keys), shape) < 0.3  # otherwise one nerve drives both sides, so they beat together
@@ -84,6 +85,8 @@ def _random_limbs(key: jax.Array, shape: tuple[int, ...], config: WorldConfig) -
         at_end=uniform(),
         width=uniform() ** 0.35,
         tissue=jax.random.uniform(next(keys), (*shape, len(TISSUES))) ** jnp.array([0.5, 3.0, 3.0, 5.0, 5.0, 2.0]) * _allowed(config),
+        # all limbs of one spore hold the water on the same stroke at first: opposite ones would mostly undo each other
+        hinge=uniform() * jnp.where(jax.random.bernoulli(next(keys), shape=(*shape[:-1], 1)), 1.0, -1.0),
         lag=uniform(-1.5, 1.5),
         steer=0.5 * uniform(-1.0),
         nerves=jnp.stack([left, right], axis=-1).astype(jnp.int32),
@@ -209,7 +212,7 @@ def _grow_one(recipe: Recipe) -> Body:
         eye_place=recipe.eye_place, eye_width=recipe.eye_width, eye_range=recipe.eye_range,
         parent=parts.parent.astype(jnp.int32), place=parts.place, lean=parts.lean, size=parts.size,
         width=width, muscle=muscle, hard=hard, fat=fat, soak=soak, glue=glue, jet=hollow,
-        side=parts.side, lag=parts.number * limbs.lag[own], steer=limbs.steer[own],
+        flap=limbs.hinge[own] * parts.side * there, side=parts.side, lag=parts.number * limbs.lag[own], steer=limbs.steer[own],
         nerve=jnp.where(parts.side > 0, limbs.nerves[own, 0], limbs.nerves[own, 1]).astype(jnp.int32),
     )  # fmt: skip
 
@@ -244,6 +247,7 @@ def mutate_recipe(key: jax.Array, recipe: Recipe, config: WorldConfig) -> Recipe
         at_end=nudge(old.at_end, 0.08, 0.0, 1.0),
         width=nudge(old.width, 0.08, 0.0, 1.0),
         tissue=nudge(old.tissue, 0.08, 0.0, 1.0) * _allowed(config),
+        hinge=nudge(old.hinge, 0.08, -1.0, 1.0),
         lag=nudge(old.lag, 0.15, -jnp.pi, jnp.pi),
         steer=nudge(old.steer, 0.1, -1.0, 1.0),
         nerves=jnp.where(chance((N_LIMBS, 2)), jax.random.randint(next(keys), (N_LIMBS, 2), 0, N_NERVES), old.nerves),

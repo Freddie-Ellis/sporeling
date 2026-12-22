@@ -5,9 +5,11 @@ Four sources, each with its own share of the founders (`WorldConfig`):
 - mutated offspring of spores alive at the end (`found_alive`), so families that live fast count too
 - mutated offspring of the longest-lived, dead or alive (`found_longest`); these also take the first share if nothing is alive
 - exact copies of the spores most different from everyone picked before them (`found_different`)
-- new random spores, for the rest and for every founder the family limit leaves out
+- new random spores, for the rest
 
-A family is everyone descended from the same founder of this world. None may supply more than `family_most` of the founders.
+A family is one line of descent, followed from world to world: everyone whose dividing ancestors go back to the same random spore. None may
+supply more than `family_most` of the founders. Half of the places this leaves empty go to more of the most different spores, if there are
+any of other families, and the rest to new random ones, which each begin a family.
 """
 
 import jax
@@ -33,7 +35,10 @@ def traits(genes: Genes) -> np.ndarray:
 
 
 def _most_different(kinds: np.ndarray, family: np.ndarray, taken: list[int], used: dict[int, int], count: int, most: int) -> list[int]:
-    """Places of spores as unlike each other and those already taken as possible: each time the one furthest from its nearest."""
+    """Places of spores as unlike each other and those already taken as possible: each time the one furthest from its nearest.
+
+    There may be fewer than `count`: it stops when every family has had its share, or only doubles of those taken are left.
+    """
     found: list[int] = []
     for _ in range(count):
         open_ = np.array([used.get(int(f), 0) < most for f in family])
@@ -43,6 +48,8 @@ def _most_different(kinds: np.ndarray, family: np.ndarray, taken: list[int], use
         known = taken + found
         gap = np.linalg.norm(kinds[:, None] - kinds[known][None], axis=-1).min(axis=1) if known else np.linalg.norm(kinds - kinds.mean(axis=0), axis=1)
         pick = int(np.argmax(np.where(open_, gap, -1.0)))
+        if known and gap[pick] <= 0:
+            break
         found.append(pick)
         used[int(family[pick])] = used.get(int(family[pick]), 0) + 1
     return found
@@ -78,20 +85,25 @@ def next_founders(world: World, config: WorldConfig, seed: int) -> tuple[Founder
             if len(picks[name]) == before:
                 break  # every family there has had its share
     parents = picks["alive"] + picks["longest"]
-    picks["different"] = _most_different(traits(pool), family, parents, used, shares["different"], most) if len(family) else []
+    missing = shares.get("alive", 0) + shares["longest"] - len(parents)
+    wanted = shares["different"] + (missing + 1) // 2
+    picks["different"] = _most_different(traits(pool), family, parents, used, wanted, most) if len(family) else []
 
     keys = jax.random.split(jax.random.key(seed), 3)
     strangers = total - len(parents) - len(picks["different"])
-    parts, homes = [], []
+    parts, homes, lines = [], [], []
     if parents:
         parts.append(jax.vmap(mutate, in_axes=(0, 0, None))(jax.random.split(keys[0], len(parents)), jax.tree.map(lambda gene: gene[np.array(parents)], pool), config))
         homes.append(home[parents])
+        lines.append(family[parents])
     if picks["different"]:
         parts.append(jax.tree.map(lambda gene: gene[np.array(picks["different"])], pool))
         homes.append(home[picks["different"]])
+        lines.append(family[picks["different"]])
     if strangers:
         parts.append(random_genes(keys[1], strangers, config))
         homes.append(np.arange(strangers) % (config.regions_x * config.regions_y))
+        lines.append(int(world.tally.next_family) + np.arange(strangers))
     genes = jax.tree.map(lambda *leaves: jnp.concatenate(leaves), *parts)
-    counts = {name: len(some) for name, some in picks.items()} | {"random": strangers, "families": len(used)}
-    return Founders(genes, jnp.asarray(np.concatenate(homes), jnp.int32)), counts
+    counts = {name: len(some) for name, some in picks.items()} | {"random": strangers, "families": len(used), "largest_family": max(used.values(), default=0)}
+    return Founders(genes, *(jnp.asarray(np.concatenate(each), jnp.int32) for each in (homes, lines))), counts

@@ -9,7 +9,7 @@ wsl -d Ubuntu-24.04 -- bash /mnt/c/dev/sporeling/scripts/quick.sh
 Add `setting=value` for any field of `WorldConfig`, and `src=runs/some-copy/src` to test another copy of the rules. Its own
 settings are `decisions` (1500), `seeds` (4), `start` and `water`. Stop the live world first.
 
-It runs four worlds of 160 x 128 with up to 60 spores side by side and prints births, deaths by cause, time awake and eating,
+It runs four worlds of 160 x 128 with up to 60 spores and 10 sunlit spots, half as many as the real world, side by side and prints births, deaths by cause, time awake and eating,
 speed, where energy comes from, and any number that is not finite. Each result is kept in `runs/quick/results`.
 
 - **Always run it twice, with and without the change.** The seeds differ a lot (11 to 24 births), so compare seed by seed.
