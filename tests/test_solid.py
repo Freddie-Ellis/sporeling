@@ -16,7 +16,7 @@ CONFIG = WorldConfig(
     **(PLAIN | dict(regions_x=1, regions_y=1, nx=48, ny=48, n_spores=16, start_spores=1, rocks=0, current=0.0, start_growth=1.0, stick_strength=0.05, build_rate=2e-4))
 )
 WALL = 30  # first column of rock, which is 12 columns thick
-MOVE = jax.jit(lambda world, action, grip: _move_and_flow(world, action, jnp.ones(CONFIG.n_spores), grip, CONFIG)[:2])
+MOVE = jax.jit(lambda world, action, grip: _move_and_flow(world, action, jnp.ones(CONFIG.n_spores), grip, CONFIG))
 
 
 def beside_wall(x: float, place: float, muscle: float = 0.0, speed: float = 0.0, built: bool = False) -> World:
@@ -46,7 +46,7 @@ def follow(world: World, decisions: int, effort: float = 0.0, grip: float = 0.0)
     action = jnp.zeros((CONFIG.n_spores, len(ACTIONS))).at[:, :N_NERVES].set(effort)
     held, tips, work = jnp.zeros((CONFIG.n_spores, N_PARTS)).at[:, 0].set(grip), [], 0.0
     for _ in range(decisions):
-        world, done = MOVE(world, action, held)
+        world, done, *_ = MOVE(world, action, held)
         tips.append(world.spores.motion.position[0] + pose(world.spores.body, world.spores.motion, CONFIG).tip[0, 0])
         work += float(done[0])
     return np.array(tips), world, work

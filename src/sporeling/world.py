@@ -278,6 +278,7 @@ def sense(world: World, config: WorldConfig) -> jax.Array:
         (world.smell, world.dark_smell, world.rot, world.scent),
         (world.food, world.dark_food, world.carcass),
         world.light,
+        spores.water_push,
         spores.wound / toughness(body, config),
         (spores.energy / full, spores.tired, spores.muscle, growth(spores, config)),
         shown_hue(spores.genes.hue, spores.look),
@@ -407,11 +408,11 @@ def _firm(stone: jax.Array, way_out: jax.Array, thick: jax.Array) -> jax.Array:
     return jnp.concatenate([jnp.maximum(stone, thick)[None], out]).transpose(1, 2, 0)
 
 
-def _move_and_flow(world: World, action: jax.Array, pace: jax.Array, grip: jax.Array, config: WorldConfig) -> tuple[World, jax.Array, jax.Array, jax.Array]:
+def _move_and_flow(world: World, action: jax.Array, pace: jax.Array, grip: jax.Array, config: WorldConfig) -> tuple[World, jax.Array, jax.Array, jax.Array, jax.Array]:
     """Advance water, food, smells and spores by one decision's worth of solver steps.
 
     `pace` is of each spore's life, 0 to 1, and `grip` how firmly each part sticks to what it touches, (n, N_PARTS). Also returns
-    the work limbs and jets did, and how fast water passed each part and the trunk on average.
+    the work limbs and jets did, and on average how fast water passed each part and the trunk and how hard it pushed each part, (n, N_PARTS, 2).
     """
     effort = action[:, :N_NERVES]
     phase = world.stirring_phase + config.current_change * config.steps_per_decision * jnp.array([1.0, -0.7, 0.5, -1.3])
@@ -462,10 +463,10 @@ def _move_and_flow(world: World, action: jax.Array, pace: jax.Array, grip: jax.A
         nutrients += DRIFT_STEPS * (lost + faded + aged + rotted - grown)
         return food, dark_food, waste - DRIFT_STEPS * (turned + aged), nutrients, carcass, fat, *smells, scent
 
-    type Moving = tuple[jax.Array, Fields, Motion, jax.Array, jax.Array, jax.Array]
+    type Moving = tuple[jax.Array, Fields, Motion, jax.Array, jax.Array, jax.Array, jax.Array]
 
     def one(number: int, state: Moving) -> Moving:
-        f, fields, motion, work, jets, passing = state
+        f, fields, motion, work, jets, passing, pushed = state
         streamed = stream(f, solid)
         _, ux, uy = moments(streamed)
         limbs = pose(body, motion, config)
@@ -485,15 +486,15 @@ def _move_and_flow(world: World, action: jax.Array, pace: jax.Array, grip: jax.A
         force = stirring
         if config.build_rate > 0:
             force = force - config.built_drag * thick * jnp.stack([ux, uy])
-        motion, push, done, squirted, passed = swim(body, spores.alive, motion, limbs, effort, steer, ux, uy, contact, load, strength, config)
+        motion, push, done, squirted, passed, on_limbs = swim(body, spores.alive, motion, limbs, effort, steer, ux, uy, contact, load, strength, config)
         fields = jax.lax.cond(number % DRIFT_STEPS == 0, drift, lambda kept, *_: kept, fields, ux, uy, motion.position)
         f = jnp.where(solid, f, collide(streamed, omega, force + push))
-        return f, fields, motion, work + done, jets + squirted, passing + passed
+        return f, fields, motion, work + done, jets + squirted, passing + passed, pushed + on_limbs
 
     names = ("food", "dark_food", "waste", "nutrients", "carcass", "fat", "smell", "dark_smell", "rot", "scent")
     none = jnp.zeros(config.n_spores)
-    start = (world.f, tuple(getattr(world, name) for name in names), spores.motion, none, none, jnp.zeros((config.n_spores, N_PARTS + 1)))
-    f, fields, motion, work, jets, passing = jax.lax.fori_loop(0, config.steps_per_decision, one, start)
+    start = (world.f, tuple(getattr(world, name) for name in names), spores.motion, none, none, jnp.zeros((config.n_spores, N_PARTS + 1)), jnp.zeros((config.n_spores, N_PARTS, 2)))
+    f, fields, motion, work, jets, passing, pushed = jax.lax.fori_loop(0, config.steps_per_decision, one, start)
     moved = world._replace(
         f=f,
         **dict(zip(names, fields, strict=True)),
@@ -501,7 +502,7 @@ def _move_and_flow(world: World, action: jax.Array, pace: jax.Array, grip: jax.A
         spores=world.spores._replace(motion=motion),
         time=world.time + config.steps_per_decision,
     )
-    return moved, work, jets, passing / config.steps_per_decision
+    return moved, work, jets, passing / config.steps_per_decision, pushed / config.steps_per_decision
 
 
 def _squirting(body: Body, tank: jax.Array, action: jax.Array, config: WorldConfig) -> jax.Array:
@@ -677,7 +678,7 @@ def advance(world: World, config: WorldConfig) -> World:
     store = stamina_left(world.spores, config)
     grip = _hold(world, _asked(action, "Stick"), config)
     held = add_at((config.n_spores + 1,), jnp.where(spores.tip_on < 0, config.n_spores, spores.tip_on), grip)[:-1]
-    world, work, jets, passing = _move_and_flow(world._replace(key=key), action, pace, grip, config)
+    world, work, jets, passing, water_push = _move_and_flow(world._replace(key=key), action, pace, grip, config)
     bite = jnp.maximum(_asked(action, "Bite"), 0) * pace
     world, meal = _eat(world, passing, pace, bite, config)
     eaten, scavenged, rich, built = meal.light + meal.dark, meal.flesh, meal.rich, meal.grown
@@ -765,7 +766,8 @@ def advance(world: World, config: WorldConfig) -> World:
         tip_on=tip_on,
         squirting=_squirting(body, spores.motion.tank, action, config),
         look=look,
-        sights=look_out(body, motion, genes.hue, look, beating, near, solid, thick, config),
+        sights=look_out(body, motion, genes.hue, look, beating, near, solid, thick, world.carcass, config),
+        water_push=jnp.stack([(water_push * direction(turn)[:, None]).sum(axis=-1) for turn in (heading, heading + jnp.pi / 2)], axis=-1),
         energy=energy,
         awake=awake,
         age=spores.age + config.steps_per_decision,

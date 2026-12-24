@@ -7,6 +7,7 @@ can be opened offline or shared as a single file.
 import base64
 import gzip
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Self
 
@@ -340,9 +341,13 @@ def as_bytes(array: np.ndarray, scale: float | None) -> bytes:
 
 
 def record(
-    world: World, config: WorldConfig, title: str, note: str, n_frames: int, decisions_per_frame: int = 2, block: int = 2
+    world: World, config: WorldConfig, title: str, note: str, n_frames: int, decisions_per_frame: int = 2, block: int = 2,
+    step: Callable[[World], World] | None = None,
 ) -> tuple[World, Recording]:
-    """Run a world on, keeping `n_frames`, one every few decisions. `block` must divide both sides of the box."""
+    """Run a world on, keeping `n_frames`, one every few decisions. `block` must divide both sides of the box.
+
+    `step` makes one decision, if it is not to be `step_world`.
+    """
     if config.nx % block or config.ny % block:
         raise ValueError(f"block {block} does not divide the {config.nx} x {config.ny} box")
 
@@ -358,7 +363,7 @@ def record(
             brain_ids.append(np.asarray(world.spores.id))
         frames.append({name: np.asarray(value) for name, value in photograph(world).items()})
         for _ in range(decisions_per_frame):
-            world = step_world(world, config)
+            world = step_world(world, config) if step is None else step(world)
     kept = {name: np.stack([frame[name] for frame in frames]) for name in frames[0]}
     return world, Recording(
         title=title,

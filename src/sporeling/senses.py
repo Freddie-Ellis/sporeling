@@ -16,6 +16,7 @@ from sporeling.body import (
     MAX_REACH,
     N_EYES,
     N_NERVES,
+    N_PARTS,
     N_SENSORS,
     Body,
     Motion,
@@ -44,6 +45,7 @@ SEEN: tuple[str, ...] = (  # what each eye reports, of the closest spore in its 
     "beating",  # how hard its limbs are at work
     "rock",  # how close rock is, whatever else is in view
     "built",  # the same for what spores have built
+    "carcass",  # how close the nearest carcass anywhere in its view is, unless rock or built matter hides it
 )
 BODY: tuple[str, ...] = ("Hunger", "Tiredness", "Strength", "Growth", "Turning", "Own colour", "Own tint")
 NOSED: tuple[str, ...] = ("Pressure", "Food smell", "Dark food smell", "Carcass smell", "Scent")  # what each nose reports
@@ -63,15 +65,18 @@ SENSES: tuple[str, ...] = (
     "At mouth",
     "Held",
     *(f"Beat {i}" for i in range(1, N_NERVES + 1)),
+    *(f"Water ahead {i}" for i in range(1, N_PARTS + 1)),  # push of the water on each piece of the limbs, towards the nose
+    *(f"Water left {i}" for i in range(1, N_PARTS + 1)),
     "Wounds",
     "Bitten",
     *BODY,
 )
-_ENDS: tuple[int, ...] = tuple(SENSES.index(name) for name in ("Food smell level", "Eye 1 spore", "Touch ahead", "Beat 1", "Wounds"))
+_ENDS: tuple[int, ...] = tuple(SENSES.index(name) for name in ("Food smell level", "Eye 1 spore", "Touch ahead", "Beat 1", "Water ahead 1", "Wounds"))
 SPIN_SCALE: float = 0.05  # radians per step
 CONTRAST: float = 0.1  # difference across the body, relative to the level, that nearly saturates a nose
 LOOKS_ALONG: int = 5  # points at which an eye looks for rock along its middle
 LOOKS_BETWEEN: int = 4  # points at which rock can hide one spore from another
+LOOKS_ACROSS: int = 11  # directions, spread evenly over its view, in which an eye looks for carcasses: at most 4 cells apart
 
 
 def _contrast(ring: jax.Array) -> jax.Array:
@@ -89,10 +94,11 @@ def look_out(
     near: Near,
     solid: jax.Array,
     built: jax.Array,
+    carcass: jax.Array,
     config: WorldConfig,
 ) -> jax.Array:
-    """What every eye sees, shape (n, N_EYES, len(SEEN)): the closest spore in its view that nothing hides, and rock and
-    built matter in its middle.
+    """What every eye sees, shape (n, N_EYES, len(SEEN)): the closest spore and the closest carcass in its view that nothing
+    hides, and rock and built matter in its middle.
 
     `beating` is how hard the limbs of each spore work, 0 to 1, and `built` how thick the matter in each cell is, 0 to 1. Rock hides what
     is behind it, and so does thick built matter.
@@ -117,6 +123,7 @@ def look_out(
     ahead = extent(body, body.eye_place)[..., None] + body.eye_range[..., None] * steps
     points = motion.position[:, None, None] + ahead[..., None] * gaze[:, :, None]
     rock, wall = (((sample(field, points) > 0.5) * (1 - 0.9 * steps)).max(axis=-1) * (body.eye_range > 0) for field in (solid, built))
+    remains = _carcass_in_view(body, motion, ahead, steps, jnp.maximum(solid, built), carcass, config)
     towards = motion.velocity[other] - motion.velocity[:, None]
     turn = 2 * jnp.pi * shown[other]
     found = [
@@ -130,8 +137,28 @@ def look_out(
         beating[other] * seen,
         rock,
         wall,
+        remains,
     ]
     return jnp.stack(found, axis=-1)
+
+
+def _carcass_in_view(
+    body: Body, motion: Motion, ahead: jax.Array, steps: jax.Array, hiding: jax.Array, carcass: jax.Array, config: WorldConfig
+) -> jax.Array:
+    """How close the nearest carcass in the view of each eye is, (n, N_EYES).
+
+    A carcass is only about two cells wide, so one look along the middle of the view would miss nearly all of them. `ahead` is how
+    far from the middle of the trunk each look is, (n, N_EYES, LOOKS_ALONG), and `steps` the same as a share of the range.
+    """
+    there = (carcass > config.carcass_seen).astype(jnp.float32)
+    for axis in (0, 1):  # a cell wider each way, so that none falls between two looks
+        there = jnp.maximum(there, jnp.maximum(jnp.roll(there, 1, axis), jnp.roll(there, -1, axis)))
+    fan = body.eye_width[..., None] * jnp.linspace(-1, 1, LOOKS_ACROSS)
+    ways = direction(motion.heading[:, None, None] + body.eye_place[..., None] + fan)  # (n, eyes, LOOKS_ACROSS, 2)
+    points = motion.position[:, None, None, None] + ahead[:, :, None, :, None] * ways[:, :, :, None]
+    clear = jnp.cumprod(sample(hiding, points) < 0.5, axis=-1)  # nothing in the way up to and at each look
+    seen = (sample(there, points) > 0.5) * clear * (1 - 0.9 * steps)
+    return seen.max(axis=(-2, -1)) * (body.eye_range > 0)
 
 
 def nose_places(body: Body, motion: Motion, config: WorldConfig) -> jax.Array:
@@ -152,6 +179,7 @@ def feel(
     smells: tuple[jax.Array, ...],
     tastes: tuple[jax.Array, jax.Array, jax.Array],
     light: jax.Array,
+    water_push: jax.Array,
     wound: jax.Array,
     inner: tuple[jax.Array, jax.Array, jax.Array, jax.Array],
     shown: jax.Array,
@@ -159,7 +187,8 @@ def feel(
 ) -> jax.Array:
     """All `SENSES` of every spore, roughly within [-1, 1].
 
-    `pressure`, `smells` (food, dark food, carcass, scent), `tastes` (food, dark food, carcass) and `light` are fields; `wound` and energy are
+    `pressure`, `smells` (food, dark food, carcass, scent), `tastes` (food, dark food, carcass) and `light` are fields; `water_push` is the force of the
+    water on each piece, ahead and to the left, (n, N_PARTS, 2); `wound` and energy are
     shares of a full reserve; `inner` is energy, tiredness (the share of its stamina that is spent), muscle and growth, each from
     0 to 1; `shown` is the colour it wears.
     """
@@ -181,6 +210,7 @@ def feel(
             touch.at_mouth[:, None].astype(jnp.float32),
             jnp.tanh(touch.held)[:, None],
             jnp.sin(motion.beat),
+            jnp.moveaxis(jnp.tanh(water_push / config.push_sense_scale), 2, 1).reshape(sights.shape[0], -1),
             jnp.tanh(jnp.stack([4 * wound, bitten], axis=1)),
             jnp.stack([1 - energy, *others, jnp.tanh(motion.spin / SPIN_SCALE), jnp.cos(2 * jnp.pi * shown), jnp.sin(2 * jnp.pi * shown)], axis=1),
         ],
@@ -191,7 +221,7 @@ def feel(
 class Tables(NamedTuple):
     """The same senses as lists, one row for each part of the body. A row for something the body lacks is all 0."""
 
-    pieces: jax.Array  # (n, N_PARTS, 19)
+    pieces: jax.Array  # (n, N_PARTS, 21): what and where it is, then how the water pushes it, ahead and to the left
     eyes: jax.Array  # (n, N_EYES, len(SEEN) + 2): what it sees, then cos and sin of where it sits
     noses: jax.Array  # (n, N_SENSORS, 7): `NOSED`, then cos and sin of where it is now
     whole: jax.Array  # (n, 21) smell levels, tastes and light, touch and pain, the state of the body
@@ -203,7 +233,7 @@ def tables(felt: jax.Array, body: Body, motion: Motion, touching: jax.Array, con
     `touching` says which parts have their tip against something, (n, N_PARTS).
     """
     n = felt.shape[0]
-    noses, levels, eyes, touch, _, pain = jnp.split(felt, _ENDS, axis=1)
+    noses, levels, eyes, touch, _, water, pain = jnp.split(felt, _ENDS, axis=1)
     noses = jnp.moveaxis(noses.reshape(n, len(NOSED), N_SENSORS), 1, 2)
     eyes = eyes.reshape(n, N_EYES, len(SEEN))
 
@@ -223,6 +253,7 @@ def tables(felt: jax.Array, body: Body, motion: Motion, touching: jax.Array, con
             direction(limbs.angle - motion.heading[:, None]),
             depth_of(body)[..., None] / MAX_DEPTH,
             jnp.stack(makeup, axis=-1),
+            jnp.moveaxis(water.reshape(n, 2, N_PARTS), 1, 2),
         ],
         axis=-1,
     )

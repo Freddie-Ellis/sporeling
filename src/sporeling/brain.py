@@ -35,7 +35,7 @@ MAX_CHANGE: float = 0.05  # largest change of one connection in one decision
 SLOWEST: float = -5.0  # least `log_speed`: remembers for about 150 decisions; 0 forgets at once
 
 # ---- what each list of `Tables` holds per row ----
-PIECE_IN: int = 19
+PIECE_IN: int = 21
 EYE_IN: int = len(SEEN) + 2
 NOSE_IN: int = 7
 WHOLE: tuple[int, int, int] = (8, 6, 7)  # smell levels, tastes and light; touch and pain; body state

@@ -21,11 +21,62 @@ Armoured brawling taking over is the thing to watch for.
 - It is the source for a later write-up of how the project developed. Mark what was measured, seen by eye or only remembered.
   Full figures still go in `site-notes.md`, and the rules in `laws.md`.
 
+## Body or brain (2026-12-23, 23:50)
+
+- **In `src`, uncommitted:** `evolve=both|body|brain`, `with_brain_of` and `first.npz` (the first generation) in `breeding.py`, one more test in `tests/test_breeding.py`. No law changed.
+- **Done:** finding food, two seeds. Brains alone do as well as both; bodies alone did in one seed and not in the other. Most evolved halves only work together. Results and limits: [breeding.md](breeding.md), "Body or brain?". Nothing is running.
+- **One seed can mislead:** the first seed looked like a clear win for brains. Run at least two before saying which of two kinds of run is better.
+- **Next, not agreed:** more seeds (`runs/breeding/body_or_brain.sh` shows how), or the same for `skill=fast`.
+- **Tests:** all four in test_breeding passed, on the CPU.
+
+## Sprint or glide (2026-12-23, 22:40)
+
+- **In `src`, uncommitted:** `pacing.py` (the drill), `skill=pace` and `bred=<folders>` in `breeding.py` (`load_many` moved there), pages for it in `watch_breeding.py`, `tests/test_pacing.py`. No law changed.
+- **Done:** two runs, seed 0. The best spore sprints when heading for food and eases off when not, but does not save energy between meals. Results, limits and the first, failed drill: [breeding.md](breeding.md). Nothing is running.
+- **Scripts in `runs/breeding/`:** `compare_pace.py` (fresh rounds, hidden smell, pace held), `pace_figure.py`, `pace_when.py`, `pace_course.py`. The first run's `traces.npz` was made with the first drill, whose numbers are only in `breeding.md`: its genes load, but playing them now uses the second drill.
+- **Next, not agreed:** longer gaps without food so that waiting cheaply pays, more seeds, or letting family 12 loose in the open world.
+- **Tests:** test_pacing, test_breeding and test_targets, on the CPU. Not run: the rest, as no law changed.
+
+## Breeding for turning, food and carcasses (2026-12-23, 21:30)
+
+- **In `src`, uncommitted:** `targets.py` (the drills and scores), more skills in `breeding.py` (`skill=turn|food|carcass`, with `practice=0`), one page per spore in `watch_breeding.py`, `tests/test_targets.py`. In `practice.py` a few helpers lost their underscore and take the world settings; the drills do the same as before. No law changed.
+- **Done:** all three skills bred, one run each, and the winners need the target to score. Results, limits and the first failed run for turning: [breeding.md](breeding.md). Nothing is running.
+- **Always test with the target hidden** (`Rooms(skill, hidden=True)`): it is what caught spores that won by swimming backwards. In `Rooms.rounds` all spores share targets and luck, so copies of one spore are identical; use `runs/breeding/many_starts.py` for more rounds of one.
+- **Next, not agreed:** holding bodies or brains still to see which one mattered, more seeds, or trying the bred spores in the open world.
+- **Tests:** test_targets, test_practice and test_breeding passed, on the CPU. Not run: the rest, as no law changed.
+
+## Breeding swimmers (2026-12-23, 18:00)
+
+- **In `src`, uncommitted:** `breeding.py`, `watch_breeding.py`, `scripts/breeding.sh`, `tests/test_breeding.py`. No law changed. Setup, results and limits: [breeding.md](breeding.md).
+- **Cheap and fast swimming are done** (`runs/breeding/20261223-164502-seed0` and `20261223-175155-fast-seed0`). So are the same two without practice, which did as well in a quarter of the time. Nothing is running.
+- **Next, not agreed:** other skills, putting bred swimmers in the open world, or finding out why practice stops helping.
+- `breeding.Pond(side).rounds(...)` runs many spores with different genes in one pool, which is what `practice.run_rounds` cannot do. 64 spores take about 4 seconds a round. Food and smells do not drift in it, so it only suits drills without a target.
+- **Tests:** all three in test_breeding passed, on the CPU. One of them checks that leaving out births, food and smells changes nothing in how spores swim. Not run: the rest, as no law changed.
+
+## Practice: five experiments on base skills (2026-12-23, 16:40)
+
+- **In `src`, uncommitted:** `practice.py` (the drills and their pay), `watch_practice.py` (before and after pages), and an optional `step` in `recording.record`. Also `scripts/practice.sh` and `tests/test_practice.py`. No law of the world changed.
+  Everything about the experiments, results included: [practice.md](practice.md).
+- **State:** one full run of all five is done and kept in `runs/practice/20261223-153838`. Practice helped some copies to swim faster or more cheaply, and ruined turning, finding food and eating a carcass. Why is open.
+- **Stopped at Freddie's choice:** the next work is swimming cheaply only, with evolving bodies and many spores, in its own thread (`breeding.py`). This thread left nothing running on the graphics card.
+- **To build on:** `run_rounds` runs many pupils side by side, but all with the genes of one spore (`quiet_world`). Different bodies need one quiet world each. 12 pupils take about 13 ms a decision on the T500 and 24 about 23 ms.
+  `practise` leaves out births by swapping `world.reproduce` while it compiles, as `scripts/quick.py` does.
+- **Tests run:** the two in test_practice, on the CPU. All three in test_history passed (exact replay, and recording changes nothing). Not finished: test_viewer_data, which hit a 10 minute limit beside another job and also uses `record`. Not run: the rest.
+
+## Eyes that see carcasses, limbs that feel the water (2026-12-22, 22:55)
+
+- **In `src`:** `senses.SEEN` ends with `carcass` (`senses._carcass_in_view`), and `Water ahead 1` to `Water left 12` are new `SENSES`, from `Spores.water_push`, which `body.swim` gives out. A row for a piece now has 21 numbers
+  (`brain.PIECE_IN`). Settings: `carcass_seen`, `push_sense_scale`. Rules: `laws.md` 10. Why and figures: `devlog.md`.
+- **Founders and snapshots from before do not load.**
+- **No world is running.** Run `20261222-225559-seed0`, from random spores, was stopped at 23:17 in world 3 because Freddie needed the GPU; ask before starting another. Its last save is step 104,000 and holds everything, but nothing in `src` carries a world on from a save yet: `live.py` only starts new ones. Carrying on needs the same rules and settings. The run before it, `20261222-210759-seed0`, is stopped and its saves are kept.
+- **Tests run:** all of test_senses, test_solid, test_body, test_viewer_data and test_history (exact replay), and five in test_world (two on momentum, bounded senses, two on the edges of the world). Not run: the rest.
+- The page was checked by hand on a small world: arrows, fan, Senses tab and Brain tab.
+
 ## Joints and muscles (2026-12-22, 21:00)
 
 - **In `src`:** `body.swim` solves all joints of a body together (`body.solve`), with muscles of limited strength, springs, stops and what limbs touch (`body.Load`). `Motion` has `angle` and `rate` per joint, limb genes have
   `hinge`, and `Body` has `flap` (hairs). Gone: `beat_arm`, `fin_swing`, `give`, `steer_angle`, `body.stroke` and the folding rule. Rules: `laws.md` 4, 7 and 9. Why and figures: `devlog.md`.
-- **Old founders and snapshots do not load.** Start new worlds from random spores (`start=random` in the quick test). No world has been started with these rules.
+- **Old founders and snapshots do not load.** Start new worlds from random spores (`start=random` in the quick test). The first world with these rules was run `20261222-210759-seed0`, now stopped.
 - **On the page:** hairs are drawn on the edge that pushes, and the spore card counts the pieces that have them (`recording.TRACKS["flap"]`).
 - **Tests run:** all of test_body, test_contact, test_senses, test_solid, test_history (exact replay) and test_viewer_data, and the closest ones in test_world, test_life and test_ingredients. Not run: the rest.
 - **Not agreed, only proposed:** slower strokes and finer water.

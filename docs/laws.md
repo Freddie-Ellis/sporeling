@@ -184,14 +184,14 @@ If everything dies, the world stays empty (`min_spores` can change that).
 | Sense | What it tells | What evolves |
 |---|---|---|
 | Smell | Light food, dark food, flesh and scent, each separately: differences between six noses, and overall strength | Place and strength of each nose |
-| Sight | For each of up to four eyes, the closest spore in view that nothing hides: how close, its colour, pattern and size, how fast it comes closer and crosses the view, and how hard its limbs beat. Also how close rock and built matter are | Direction, width and range of each eye |
+| Sight | For each of up to four eyes, the closest spore in view that nothing hides: how close, its colour, pattern and size, how fast it comes closer and crosses the view, and how hard its limbs beat. Also how close rock and built matter are straight ahead of it, and how close the nearest carcass in its view is, if neither hides it (`carcass_seen`; tested). Food cannot be seen | Direction, width and range of each eye |
 | Taste | Light food, dark food and flesh where it is, and how bright it is there | |
-| Touch | Contact, water pressure at the noses, whether anyone is at the mouth, being held by glue, the position of each limb and whether its tip touches something | |
+| Touch | Contact, water pressure at the noses, whether anyone is at the mouth, being held by glue, the position of each limb and whether its tip touches something. Each piece also feels how hard the water pushes it, towards the nose or tail and to the left or right (`push_sense_scale`; tested), averaged over a decision | |
 | Pain | How badly it is wounded, and being bitten now | |
 | Body | Hunger, tiredness (the share of its stamina that is spent), strength, growth, turning, and its own colour | |
 
 Noses and eyes cost energy (`nose_upkeep`, `eye_upkeep`), so a spore keeps only the senses that pay. Eyes
-give no judgements: whether another is kin, resting or dangerous is for the brain to work out from what it sees.
+give no judgements: whether another is kin, resting or dangerous is for the brain to work out from what it sees. A carcass looks like a carcass and a collapsed spore like a spore, though both smell of flesh.
 
 ## 11. Chemicals and looks
 

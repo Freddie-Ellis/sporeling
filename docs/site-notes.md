@@ -248,3 +248,9 @@ real result with its source, or labelled as illustrative. Tags: **real** (from a
 - A run keeps a snapshot every 1,000 decisions, and any moment is recomputed from the one before it. A test checks that
   the result matches the original in every bit. 24,000 steps of 400 spores took 12 MB.
 - The flow is chaotic, so this holds only on the same kind of device with the same software and code.
+
+### 2026-12-23: a spore that sprints when it is on course (real)
+
+- Bred with energy that really runs out, the best spore beats its limbs 2.4 times as fast when it is heading for food as when it is heading away, and evenly when it cannot smell. Nobody scored its pace. One seed.
+- Source: `runs/breeding/20261223-220656-pace-seed0-no-practice`; `runs/breeding/pace_course.py` and `compare_pace.py`. Good to show: the replay `watch/family-12.html` beside `watch/869.html`.
+- Didn't work: the first drill (`20261223-213854-...`), and nobody bred so far saves energy well while waiting for food. Details: [breeding.md](breeding.md).

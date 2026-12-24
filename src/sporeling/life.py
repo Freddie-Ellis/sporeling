@@ -33,6 +33,7 @@ class Spores(NamedTuple):
     squirting: jax.Array  # (n, N_PARTS) jets at work in the last decision
     look: jax.Array  # (n, 2) chosen colour shift and pattern, see `display`
     sights: jax.Array  # (n, N_EYES, len(SEEN)) what its eyes last saw
+    water_push: jax.Array  # (n, N_PARTS, 2) average force of the water on each part over the last decision, towards the nose and to the left
     wound: jax.Array  # energy it will take to heal; too deep a one kills, see `reserve`
     muscle: jax.Array  # 0 to 1, grows with use
     tired: jax.Array  # share of its stamina that is spent, 0 to 1; see `stamina_room`
@@ -110,6 +111,7 @@ def settle(key: jax.Array, genes: Genes, position: jax.Array, energy: jax.Array,
         squirting=jnp.zeros((n, N_PARTS), dtype=bool),
         look=jnp.zeros((n, 2)),
         sights=jnp.zeros((n, N_EYES, len(SEEN))),
+        water_push=jnp.zeros((n, N_PARTS, 2)),
         wound=zeros,
         muscle=zeros,
         tired=zeros,

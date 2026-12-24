@@ -89,6 +89,8 @@ class WorldConfig(BaseModel):
     # ---- sensing ----
     sense_reach: float = Field(default=0.6, ge=0)  # sensors sit this far outside the trunk
     pressure_sense_scale: float = Field(default=2e-3, gt=0)  # pressure difference that nearly saturates a sensor
+    push_sense_scale: float = Field(default=1e-3, gt=0)  # force of the water on a piece of a limb that it feels as three quarters of the most it can
+    carcass_seen: float = Field(default=0.02, ge=0)  # least carcass in a cell that eyes can see; a fresh one of a trunk of radius 1 has about 0.1 in each of four cells
 
     # ---- looks ----
     look_change: float = Field(default=0.02, ge=0, le=1)  # share of the way to its chosen look a spore gets per decision

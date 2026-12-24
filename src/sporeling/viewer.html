@@ -79,7 +79,8 @@ summary{cursor:pointer;width:max-content}#legend{border-top:1px solid var(--line
     <div><svg viewBox="0 0 44 24"><path d="M4 8 40 12 4 16Z" fill="#dfe6ee"/></svg><p><b>Bright needle</b> A piece that is both narrow and hard. Its tip wounds any body it is in, and a bigger spore drives it in harder.</p></div>
     <div><svg viewBox="0 0 44 24"><path d="M30 5A11 9 0 1 0 30 19M27 8A7 5.5 0 1 0 27 16" fill="none" stroke="#bed0e2"/></svg><p><b>Rings around the body</b> Armour, from one to four rings, open at the mouth. It adds drag and tires its wearer.</p></div>
     <div><svg viewBox="0 0 44 24"><path d="M12 8Q26 2 32 10M12 16Q26 22 32 14" fill="none" stroke="#dfe6ee" stroke-width="1.6"/></svg><p><b>Two small hooks at the front</b> The jaw. It opens and closes while biting or eating a carcass. A chosen bite also tears at carcasses up to about 3 cells in front of it, much faster than eating without biting.</p></div>
-    <div><svg viewBox="0 0 44 24"><path d="M8 12 40 2V22Z" fill="#d6e6f6" fill-opacity=".16"/><circle cx="8" cy="12" r="2.4" fill="#fff"/></svg><p><b>White dots</b> Eyes. A faint fan shows what each eye of the selected spore covers.</p></div>
+    <div><svg viewBox="0 0 44 24"><path d="M8 12 40 2V22Z" fill="#d6e6f6" fill-opacity=".16"/><circle cx="8" cy="12" r="2.4" fill="#fff"/></svg><p><b>White dots</b> Eyes. A faint fan shows what each eye of the selected spore covers. It turns reddish while that eye sees a carcass.</p></div>
+    <div><svg viewBox="0 0 44 24"><path d="M6 20C10 8 20 4 30 4 28 12 18 20 6 20Z" fill="#7fb8e022" stroke="#9fd0f2"/><path d="M18 12 38 18M32 19.500 38 18 34 13" fill="none" stroke="#5ab0ff" stroke-width="1.8"/></svg><p><b>Blue arrows on limbs</b> The water pushing on each piece of the selected spore, as it feels it. Longer is harder. Arrows towards the nose drive it forwards.</p></div>
     <div><svg viewBox="0 0 44 24"><ellipse cx="22" cy="12" rx="17" ry="7" fill="none" stroke="#8a94a0" stroke-dasharray="4 3"/></svg><p><b>Grey and dashed</b> Collapsed: out of both energy and stamina, however lightly wounded. It smells like a carcass, and bites and stabs go deeper in it. A dead body also breaks up and fades.</p></div>
     <h3>What happens</h3>
     <div><svg viewBox="0 0 44 24"><path d="M4 16C14 6 24 20 40 9" fill="none" stroke="#ff5c6c" stroke-width="1.6"/></svg><p><b>Red trail</b> Left behind by a wounded spore. Red slits on a body are its open wounds. Deep ones kill, scratches heal.</p></div>
@@ -136,6 +137,7 @@ const brains = get("brains"), brainScale = live ? 1 : rec.arrays.brains.scale / 
 // the selected spore's mind in each frame since it was selected: id, step, last reward, expected reward, senses, neurons
 const MIND = 4 + FELT + NEURONS, minds = live ? new Float32Array(KEEP * MIND).fill(-1) : null; let brainOf = -1; // whose connections are in `brains`
 const mindAt = (t) => live && minds[t * MIND] === pickedId ? minds.subarray(t * MIND, (t + 1) * MIND) : null;
+const feltIn = (mind, name) => { const s = rec.senses.indexOf(name); return mind && s >= 0 ? mind[4 + s] : 0; };
 function keepMind(row) { // a mind as the live world sends it, with the strength of every connection after it
   if (row[0] !== pickedId) return; brains.set(row.subarray(MIND)); brainOf = pickedId;
   let t = T - 1; while (t > 0 && steps[t] > row[1]) t--; if (steps[t] === row[1]) minds.set(row.subarray(0, MIND), t * MIND);
@@ -396,7 +398,13 @@ function drawCreature(x, y, k, face, c) {
   if (detail && c.eyes && !c.dead) for (let e = 0; e < c.eyes.length; e += 3) if (c.eyes[e + 2] > 0.5) {
     const at = c.eyes[e], d = edgeAt(c.r, c.long, at), ex = d * Math.cos(at), ey = d * Math.sin(at);
     g.fillStyle = c.resting ? "#59616b" : "#ffffff"; g.beginPath(); g.arc(ex, ey, 0.05 + 0.012 * c.eyes[e + 2], 0, 7); g.fill();
-    if (c.chosen && !c.resting) { const far = c.eyes[e + 2] / c.grown; g.fillStyle = "rgb(214 230 246 / .045)"; g.beginPath(); g.moveTo(ex, ey); g.arc(0, 0, far, at - c.eyes[e + 1], at + c.eyes[e + 1]); g.closePath(); g.fill(); }
+    if (c.chosen && !c.resting) { const far = c.eyes[e + 2] / c.grown; g.fillStyle = c.felt && c.felt(`Eye ${e / 3 + 1} carcass`) > 0 ? `rgba(${MEAT}, .22)` : "rgb(214 230 246 / .045)"; g.beginPath(); g.moveTo(ex, ey); g.arc(0, 0, far, at - c.eyes[e + 1], at + c.eyes[e + 1]); g.closePath(); g.fill(); }
+  }
+  if (detail && c.felt && !c.resting) for (let f = 0; f < F; f++) if (c.sizes[f] > 0.05) { // the water on each piece, as the spore feels it
+    const px = c.felt(`Water ahead ${f + 1}`), py = c.felt(`Water left ${f + 1}`), hard = Math.hypot(px, py); if (hard < 0.1) continue;
+    const x0 = c.roots[2 * f] + 0.5 * c.sizes[f] * Math.cos(c.limbs[f]), y0 = c.roots[2 * f + 1] + 0.5 * c.sizes[f] * Math.sin(c.limbs[f]), x1 = x0 + px, y1 = y0 + py, way = Math.atan2(py, px), barb = 0.12 + 0.16 * hard;
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); for (const turn of [2.6, -2.6]) { g.moveTo(x1, y1); g.lineTo(x1 + barb * Math.cos(way + turn), y1 + barb * Math.sin(way + turn)); }
+    g.lineWidth = c.line * 1.2; g.strokeStyle = `rgba(${BLUE}, ${(0.45 + 0.5 * Math.min(1, hard)).toFixed(2)})`; g.stroke();
   }
   if (c.wound > 0.01) { // open wounds: red slits across the body, more of them the worse it is
     g.strokeStyle = `rgb(${HURT})`; g.lineWidth = Math.max(c.line, 0.09); g.beginPath();
@@ -729,7 +737,7 @@ function drawWorld(t, u) {
     const biting = mouthful[j] > NOTICED, eating = biting || scavenged[j] > FEAST;
     copies(p.x, p.y, margin, (x, y) => {
       if (hurt[i] > 0.9) { x += Math.sin(clock * 9 + i) * k * 0.06; y += Math.cos(clock * 11 + i) * k * 0.06; } // flinch
-      drawCreature(x, y, k, p.heading, { ...creature(j, p), chosen: i === picked && present(t), gape: eating ? 0.35 + 0.35 * Math.sin(clock * 2.4) : 0.2, grown: 0.35 + 0.65 * Math.min(1, since / 14), hurt: hurt[i] * 0.8 });
+      drawCreature(x, y, k, p.heading, { ...creature(j, p), chosen: i === picked && present(t), felt: i === picked && present(t) && mindAt(t) ? (name) => feltIn(mindAt(t), name) : null, gape: eating ? 0.35 + 0.35 * Math.sin(clock * 2.4) : 0.2, grown: 0.35 + 0.65 * Math.min(1, since / 14), hurt: hurt[i] * 0.8 });
     });
   }
   g.lineWidth = 0.9; g.strokeStyle = STEEL; g.stroke(needles); needles = new Path2D();
@@ -1049,16 +1057,20 @@ const PANES = {
   },
   Senses(t, j, mind) {
     const strong = [...noses.subarray(j * NOSES, (j + 1) * NOSES)].filter((v) => v > 0.05), rows = [["Noses", [strong.length ? `${strong.length}, with strengths ${strong.map(percent).join(", ")}` : "None"]]];
-    const felt = (name) => { const s = rec.senses.indexOf(name); return mind && s >= 0 ? mind[4 + s] : 0; };
+    const felt = (name) => feltIn(mind, name), near = (v) => v > 0.6 ? "very close" : v > 0.25 ? "nearby" : "at the edge of its sight";
     for (let e = 0; e < E; e += 3) {
       const far = eyes[j * E + e + 2], n = e / 3 + 1, eye = (what) => felt(`Eye ${n} ${what}`); if (far <= 0.5) continue;
       const said = [`Looks ${side(eyes[j * E + e])}, ${far.toFixed(1)} cells far and ${Math.round(eyes[j * E + e + 1] * 360 / Math.PI)}° wide. `];
       const own = radius[j] / RULES.max_radius, big = eye("size");
-      if (mind && eye("spore") > 0) said.push(`Sees a ${big > own * 1.15 ? "bigger" : big < own * 0.85 ? "smaller" : "similar-sized"} spore ${eye("spore") > 0.6 ? "very close" : eye("spore") > 0.25 ? "nearby" : "at the edge of its sight"}${eye("closing") > 0.3 ? ", coming closer" : eye("closing") < -0.3 ? ", moving away" : ""}${eye("beating") > 0.5 ? ", working its limbs hard" : ""}. `);
-      if (mind && eye("rock") > 0) said.push("Sees rock. "); if (mind && eye("built") > 0) said.push("Sees something built."); if (mind && eye("spore") <= 0 && eye("rock") <= 0 && eye("built") <= 0) said.push("Sees nothing.");
+      if (mind && eye("spore") > 0) said.push(`Sees a ${big > own * 1.15 ? "bigger" : big < own * 0.85 ? "smaller" : "similar-sized"} spore ${near(eye("spore"))}${eye("closing") > 0.3 ? ", coming closer" : eye("closing") < -0.3 ? ", moving away" : ""}${eye("beating") > 0.5 ? ", working its limbs hard" : ""}. `);
+      if (mind && eye("carcass") > 0) said.push(`Sees a carcass ${near(eye("carcass"))}. `);
+      if (mind && eye("rock") > 0) said.push("Sees rock. "); if (mind && eye("built") > 0) said.push("Sees something built."); if (mind && eye("spore") <= 0 && eye("carcass") <= 0 && eye("rock") <= 0 && eye("built") <= 0) said.push("Sees nothing.");
       rows.push([`Eye ${n}`, said]);
     }
-    facts($("organs"), rows.length > 1 ? rows : [...rows, ["Eyes", ["None"]]]);
+    if (rows.length === 1) rows.push(["Eyes", ["None"]]);
+    const pieces = piecesOf(j), water = pieces.map((f) => [felt(`Water ahead ${f + 1}`), felt(`Water left ${f + 1}`)]), hard = water.map(([x, y]) => Math.hypot(x, y)), most = hard.indexOf(Math.max(...hard)), some = hard.filter((v) => v >= 0.1).length;
+    if (mind) rows.push(["Water on limbs", [!pieces.length ? "No limbs to feel it with" : !some ? "Hardly any push" : `Pushes ${some} of ${plural(pieces.length, "piece")}. The hardest push is ${hard[most] > 0.7 ? "strong" : "gentle"} and points ${side(Math.atan2(water[most][1], water[most][0]))}.`]]);
+    facts($("organs"), rows);
     const plain = ["Food smell level", "Dark food smell level", "Carcass smell level", "Scent level", "Taste of food", "Taste of dark food", "Taste of carcass", "Light", "Touch ahead", "Touch left", "At mouth", "Held", "Bitten"].filter((name) => rec.senses.includes(name));
     $("readings").hidden = !mind; if (mind) bars($("readings"), plain.map((name) => [name.replace(" level", "").replace(" ahead", "").replace("Touch left", "Touch, side").replace(/^Taste of (.)(.*)/, (_, a, b) => `${a.toUpperCase()}${b} taste`), felt(name), name === "Touch ahead" ? "behind" : name === "Touch left" ? "right" : "", name === "Touch ahead" ? "ahead" : name === "Touch left" ? "left" : ""]));
     say($("sensenote"), [mind ? "What it feels. The Brain tab shows every sense." : missing()]);

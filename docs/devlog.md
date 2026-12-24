@@ -439,7 +439,117 @@ unless it says otherwise; scripts in `runs/finds/`.
   at least 20% tired (it was 30%). Extra muscle strength adds little speed in a strong rower, because its limbs already swing to the end of their joints, so the test now checks that weak muscles are slower.
 - **Didn't work:** running a tail backwards barely moves it, 1.2 the other way at half effort.
 - **Cost:** genes and saved worlds from before cannot be loaded any more. New worlds have to start from random spores.
-- **Next:** open. No world has been run with this yet, so what evolution makes of hairs and joints is unknown.
+- **Next:** the first world with this, from random spores (run `20261222-210759-seed0`, one seed), fell from 120 spores to 5 at step 38,600 and was back at 29 by step 48,000. The rest is open.
+
+### Eyes that see the dead, and limbs that feel the water
+- **Saw:** the first run with joints and muscles (`20261222-210759-seed0`, one seed, from random spores) was stopped at Freddie's word in world 8, at step 168,000 with 12 alive. *Measured:* worlds 1, 5, 6 and 7 died out
+  (steps 88,000, 144,000, 72,000 and 152,000), and worlds 2, 3 and 4 ended with 120, 120 and 81 alive.
+- **Problem:** eyes saw spores and rock but not carcasses, and a carcass smells the same as a collapsed spore or a wound ("Starving beside the dead"). And a limb could not feel whether its stroke was working.
+- **Changed:** each eye also reports how close the nearest carcass in its view is, unless rock or built matter hides it. Food stays invisible. Each limb piece feels the force of the water on it, ahead and to the left,
+  averaged over a decision: the same force that moves the body.
+- **Along the way:** the plan was to look for carcasses straight ahead only, as for rock. A carcass is about two cells wide, so that would nearly always miss. Eyes now look in 11 directions across their view.
+- **Checked:** in tests, an eye sees a carcass off to one side, none behind rock or out of range, and the widest, longest view misses none at 23 angles. The push on a limb follows the current and is zero in still water.
+  In two small worlds of random spores, half of all pushes were under 0.0002 and the strongest 5% over 0.002, so `push_sense_scale` is 0.001. Quick test, four seeds of random spores, 1,500 decisions: 15.5 alive at the end
+  against 13.5 before, 55 births against 56, 6.5 killed against 4.0, and 2.8% of energy from carcasses against 1.5%. The seeds vary more than that, so it only shows that nothing broke. It runs as fast as before.
+- **Page:** blue arrows on the limbs of the selected spore, a reddish fan for an eye that sees a carcass, and both in words under Senses.
+- **Cost:** brains take in more, so older saved spores do not load.
+- **Next:** open. Run `20261222-225559-seed0` started from random spores with these senses. See whether spores come to use them.
+
+### A breaststroke: spore 869 of world 3
+![Spore 869 swimming, on the live page](images/2026-12-22-world3-spore869.png)
+
+- **Saw:** Freddie spotted a spore doing "a genuine breaststroke" on the live page, at step 60,416 of world 3 (run `20261222-225559-seed0`). *Seen* by eye: matching front limbs, swimming forwards, 6,584 steps old.
+- **What it is:** *measured* from the save at step 56,000, when it was 2,168 steps old and 36% grown. A trunk twice as long as wide and two mirrored pairs of limbs, three pieces each. The front pair is 43% muscle, all on one
+  nerve, so both arms beat together. Each piece beats behind the one before it, and its hairs open almost fully. The back pair is 67% sponge, for feeding, on a second nerve. Its brain has 12 core neurons.
+- **Evolved, not random:** generation 14, with 14 ancestors in this world back to founder 16. Its family (36) held 119 of the 120 places in that save, so its body plan may be common; that was not checked.
+- **Kept:** genes, body, brain and ancestors are in `runs/notable/`, copied from the save by `keep.py` there without running anything on.
+- **Not known:** how fast it swims, whether the stroke is learnt or inborn, and whether it uses the new limb sense.
+- **Next:** open.
+
+### Looking back on the evening run: the breaststroker left no young
+![Six spores of world 3, each enlarged to fit](images/2026-12-22-evening-run-spores.png)
+
+- **Looked at:** the saves of run `20261222-225559-seed0` (one run, seed 0), the first with carcass sight and limbs that feel the water. Read on the CPU, nothing run on. Scripts: `runs/finds/evening*.py`.
+- **Saw:** Freddie watched spore 869 swim across open water to a carcass and eat it. *Seen* by eye on the live page, not checked in the saves.
+- **Worlds:** *measured*. World 1 was down to one spore by step 23,400, which lasted until 33,600. World 2 died out at about 65,600. World 3 filled up by step 8,000 and had 111 alive at the last save, step 104,000.
+- **869:** no births are recorded for it. It was awake at step 72,000, collapsed at 80,000 and gone by 88,000, at least 26,168 steps old. Of the 111 alive at the end, 26 descend from its grandparent 776, and 14 of those have the paired front paddles.
+- **The stroke did not spread:** a mirrored front pair on one nerve, at least 30% muscle and with hairs at least half open, was on 40% of spores at step 8,000, 25% at 56,000 and 18% at 104,000. This describes bodies; the stroke itself was not measured.
+  Over the same time limbs became spongier (23% to 37% feeding tissue) and less muscular (43% to 28%).
+- **One family, two branches:** all 111 are family 36, from two founders of this world. Founder 16's 83 are small with long spongy limbs, and founder 4's 28 are bigger and more muscular.
+- **Eating the dead:** 7.2% of energy in world 3, against 6.3%, 4.6% and 3.2% over the same steps in worlds 2 to 4 of the run before, and 2 to 3% in the run before that. It peaked at 9.9% in steps 24,000 to 48,000 and was 5.0% at the end.
+  Worlds differ a lot, so this does not show that the new sight caused it.
+- **New senses:** blanking carcass sight for a single decision changed steering by 0.03 to 0.07 (full steering is 1) in world 3, so brains react to it a little. Whether they turn towards the carcass was not settled.
+- **Flesh eaters do not last:** 13 spores with a gut mostly for flesh were born after the start of world 3, from plant-eating parents or each other. Three had young. The two alive at the last save had both collapsed.
+- **Brains:** nobody lost the core. It averaged 12 neurons at the end, against 8 at the start of world 3.
+- **Next:** open.
+
+## 23 December 2026
+
+### Teaching one spore base skills
+- **Saw:** Freddie asked for five experiments in which one spore practises a base skill over many rounds. In the open world a spore is only ever paid for energy.
+- **Changed:** `practice.py`. Spore 869, alone in still water, keeps what it learns from round to round, and each drill has its own reward: swim fast, swim cheaply, turn to a target, find food, eat a carcass.
+  The laws of the world are untouched. Setup, prices, results by round and limits: [practice.md](practice.md).
+- **Checked:** *measured*, one run (seed 0), six pupils against six twins that never learn, 100 rounds. Swimming fast: three of six got 25% to 31% faster, one nearly stopped. Swimming cheaply: one of six went as far on 43% of the energy, the rest changed little or got worse.
+- **Didn't work:** turning, finding food and eating a carcass all got worse with practice. Food patches reached fell from 0.38 to 0.03 a round. Steadier pay, a tenth of the learning speed, and one mind practising in 12 pools at once did not
+  save the skill, so the first explanation, noisy pay, is not enough. The cause is not known; the tests were cut short.
+- **Along the way:** the whole of each round can be replayed as a page, before and after practice (`watch_practice.py`).
+- **Next:** Freddie chose to focus on swimming cheaply, with evolving bodies and many spores.
+
+### Breeding cheap swimmers
+![The best swimmer of each family at the end of a round](images/2026-12-23-efficient-swimmers.jpg)
+
+- **Saw:** practice alone, with spore 869's body fixed, gave one clear success in six. Freddie asked to focus on swimming cheaply, with brains that practise, bodies that evolve, and many spores.
+- **Changed:** `breeding.py`. 64 different spores share still water. Each generation they practise and are tested, and the best 16, at most 4 from one family, breed. Young are mutated copies born with what their parent learnt. The start is the best of 512
+  random spores plus four of 869's kind. The laws of the world are untouched. Setup, figures and limits: [breeding.md](breeding.md).
+- **Checked:** *measured*, one run (seed 0), 40 generations, then 12 fresh rounds. The best two families make good 387 and 392 cells per unit of energy, against 46 for 869, and go more than twice as far in a round. Both are small trunks with one pair of long, haired, jointed arms.
+- **Along the way:** the two best families live at about 15% of full pace nearly all the time, which saves upkeep and costs nothing in a pool without food. Kept from slowing down they still manage 176 and 116.
+- **Didn't work:** practice helped random spores (46 of 64 in generation 1) but made no difference in the middle from generation 2 on. The gains came from evolution.
+- **Next:** the same for swimming fast, at Freddie's request.
+
+### Breeding fast swimmers
+![The fastest swimmer of each family, halfway through a round](images/2026-12-23-fast-swimmers.jpg)
+
+- **Changed:** the same setup, scored and paid for distance only (`skill=fast`).
+- **Checked:** *measured*, one run (seed 0), 40 generations, then 12 fresh rounds. The best makes good 10.4 cells per 100 steps, against 1.3 for 869, on 1.7 times the energy. The other three families left do 8.0 to 9.4.
+- **What came of it:** where cheap swimmers shrank, these grew, and their limbs are mostly muscle. *Seen* in the replay: the fastest swims tail first, pushed by two arms at its head. Its brain has no core neurons left.
+- **Didn't work:** practice helped in generation 1 (1.33 times in the middle) and then made no difference.
+- **Not known:** whether that speed lasts once stamina runs out. In the replay it was at 50% halfway through a round.
+- **Next:** the same two runs without practice.
+
+### Breeding without practice does as well
+- **Problem:** practice stopped helping after the first generation, but it could still have changed where evolution went.
+- **Checked:** *measured*, both runs again with no practice (seed 0, one run each), then 12 fresh rounds. Best cheap swimmer 437 cells per unit of energy, against 392 with practice. Best fast one 10.6 cells per 100 steps, against 10.4.
+  Each took about 13 minutes instead of about an hour.
+- **Didn't work:** so practice, as spores learn now, added nothing here that evolution did not find by itself. Why is not known.
+- **Next:** the other three skills, the same way.
+
+### Turning, finding food and eating a carcass, bred
+- **Saw:** practice had ruined these three skills, and Freddie asked for evolution instead.
+- **Changed:** `targets.py`, and `breeding.py` can now breed for them, without practice. Every spore has water and targets of its own. What counts is what was reached or eaten, not getting closer. No law changed.
+- **Didn't work at first:** the first run for turning scored 0.78 out of 1, but just as well (0.66 to 0.70) with the target hidden. The spores swam backwards, which leaves everything in front of them. The target now keeps pace with the spore, and turning was bred again.
+- **Checked:** *measured*, one run each (seed 0, 40 generations), then 64 fresh rounds. The best turner scores 0.77 (869: 0.03), the best food finder reaches 3.4 patches a round (869: 0.33), the best carcass eater gets 1.22 energy a round (869: 0.17). With the target hidden
+  they fall to 0.01, 0.25 and 0.002. 869 does about as well with food or carcass hidden: it bumps into them.
+- **Next:** open. Bred for one skill in kind water, none has been tried in the open world. How much was body and how much brain is not known. Figures: [breeding.md](breeding.md).
+
+### When to sprint and when to glide
+![Family 3 of the first run speeds up when food appears](images/2026-12-23-sprint-or-glide.svg)
+
+- **Saw:** in all earlier drills energy was topped up, so nothing repaid saving it. The aim from the start was spores that know when to swim hard.
+- **Changed:** `pacing.py`, `breeding.py skill=pace`. Food comes now and then, near or far, and goes again. Energy really drains and only eating refills it. Pace is recorded but never scored. Breeding can now start from the parents of earlier runs (`bred=`). No law changed.
+- **Didn't work at first:** in the first run (40 generations) food was gone too soon and near misses paid too well. The best got 0.6 of 5 meals, no more than the old food finder. But one family used 31% more energy when it smelt food, and 0% more with the smell hidden.
+- **Checked:** *measured*, second run with food that stays longer and meals that count most (seed 0, 24 generations), then 32 fresh rounds. The best two reach 2.8 and 2.6 of 4 meals, against 1.8 for the old food finder and 0.4 for 869. With the smell hidden: 0.0 and 0.6.
+- **What came of it:** family 12 swims tail first and beats 2.4 times as fast when heading for food as when heading away. Held at any one of four steady paces it gets 0.75 meals at most.
+- **Didn't work:** it does not save energy while there is no food. The first run's wait-then-sprint was mostly lost as its descendants got better at reaching food.
+- **Along the way:** a test caught "hidden" food giving off smell again as it drifted; fixed before any breeding run.
+- **Next:** open. Longer gaps without food would make waiting cheaply matter more. Figures: [breeding.md](breeding.md).
+
+### Body or brain?
+- **Saw:** breeding worked and practice did not, so Freddie asked whether changes to bodies did the heavy lifting.
+- **Changed:** `breeding.py` can let only bodies or only brains mutate (`evolve=`). It also saves the first generation. No law changed.
+- **Checked:** *measured*, finding food, three kinds of run from the same start, two seeds (40 and 20 generations), then fresh rounds. Brains alone did as well as both in each seed (3.6 against 3.6 patches, 2.3 against 2.1). Bodies alone reached 1.3 in one seed and 2.1 in the other.
+- **What came of it:** changing bodies was not needed for this skill, though it can sometimes do the job. Where both evolved, most brains and bodies only work together: the best food finder falls from 3.7 patches to 0.1 or 0.2 if either half goes back to its founder's.
+- **Didn't work:** the first seed alone looked like "mostly brains", and was reported so for a few minutes. The second seed did not repeat the gap.
+- **Next:** open. More seeds, or the same test for swimming fast, where bodies changed most. Figures: [breeding.md](breeding.md).
 
 ## Adding an entry
 

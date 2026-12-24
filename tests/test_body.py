@@ -57,7 +57,7 @@ def travel(
     alive = jnp.ones(1, dtype=bool)
 
     def one(motion: Motion, _: None) -> tuple[Motion, tuple[jax.Array, jax.Array, jax.Array]]:
-        motion, _, work, _, _ = swim(
+        motion, _, work, _, _, _ = swim(
             body, alive, motion, pose(body, motion, CONFIG), efforts, jnp.array([steer]), ux, still, UNTOUCHED, UNLOADED, jnp.array([strength]), CONFIG
         )
         return motion, (motion.velocity[0], motion.spin[0], work[0])
@@ -120,6 +120,22 @@ def test_a_limb_without_muscle_trails_in_the_current() -> None:
         moved = swim(body, jnp.ones(1, bool), motion, pose(body, motion, CONFIG), jnp.zeros((1, N_NERVES)), jnp.zeros(1), ux, still, UNTOUCHED, UNLOADED, jnp.ones(1), CONFIG)[0]
         motion = motion._replace(angle=moved.angle, rate=moved.rate)  # the trunk is held still
     assert float(motion.angle[0, 0]) < -0.15  # it stands up on the left, so the current from the tail bends it towards the nose
+
+
+def test_the_water_on_a_limb_pushes_the_way_it_flows_and_not_at_all_when_both_are_still() -> None:
+    """What a limb feels is the force that moves the body: with the push on the trunk it adds up to all the water gets back."""
+    body, motion, still = limbs({"size": 2.0, "hinge": 0.0}), at_rest(), jnp.zeros(SHAPE)
+
+    def felt(ux: jax.Array) -> tuple[np.ndarray, np.ndarray]:
+        moved, *_, push = swim(body, jnp.ones(1, bool), motion, pose(body, motion, CONFIG), jnp.zeros((1, N_NERVES)), jnp.zeros(1), ux, still, UNTOUCHED, UNLOADED, jnp.ones(1), CONFIG)
+        return np.asarray(push[0]), np.asarray(mass(body)[0] * moved.velocity[0])
+
+    pushes, gained = felt(jnp.full(SHAPE, 0.03))
+    there = np.asarray(body.size[0] > 0)
+    assert there.sum() == 2 and (pushes[there, 0] > 0).all() and not pushes[~there].any()
+    assert pushes[:, 0].sum() < gained[0]  # the trunk gets the rest
+    np.testing.assert_allclose(felt(jnp.full(SHAPE, -0.03))[0], -pushes, atol=1e-6)
+    assert not felt(still)[0].any()
 
 
 def test_armour_slows_swimming_and_turning() -> None:
@@ -217,7 +233,7 @@ def test_a_jet_kicks_once_and_must_refill() -> None:
     full = jnp.ones((1, N_NERVES))
     speed, tank = [], []
     for _ in range(80):
-        motion, _, _, _, _ = swim(body, jnp.ones(1, bool), motion, pose(body, motion, config), full, jnp.zeros(1), still, still, UNTOUCHED, UNLOADED, jnp.ones(1), config)
+        motion, _, _, _, _, _ = swim(body, jnp.ones(1, bool), motion, pose(body, motion, config), full, jnp.zeros(1), still, still, UNTOUCHED, UNLOADED, jnp.ones(1), config)
         speed.append(float(motion.velocity[0, 0]))
         tank.append(float(motion.tank[0, 0]))
     assert max(speed) > 0.05 and tank[40] == 0 and speed[-1] < 0.5 * max(speed)
@@ -230,7 +246,7 @@ def test_a_light_body_with_many_limbs_is_never_thrown_about() -> None:
     for speed, effort, most in ((0.0, 1.0, 0.2), (0.3, 0.0, 0.31)):
         motion, efforts = at_rest()._replace(velocity=jnp.array([[speed, 0.0]])), jnp.full((1, N_NERVES), effort)
         for _ in range(100):
-            motion, _, _, _, _ = swim(body, jnp.ones(1, bool), motion, pose(body, motion, CONFIG), efforts, jnp.ones(1), still, still, UNTOUCHED, UNLOADED, jnp.ones(1), CONFIG)
+            motion, _, _, _, _, _ = swim(body, jnp.ones(1, bool), motion, pose(body, motion, CONFIG), efforts, jnp.ones(1), still, still, UNTOUCHED, UNLOADED, jnp.ones(1), CONFIG)
             assert float(jnp.linalg.norm(motion.velocity)) < most
 
 

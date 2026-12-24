@@ -32,9 +32,12 @@ def view(
     solid = jnp.zeros((CONFIG.ny, CONFIG.nx))
     solid = solid if wall is None else solid.at[:, int(wall)].set(1.0).at[:, int(wall) + 1].set(1.0)
     built = jnp.zeros_like(solid) if "built" not in other else jnp.zeros_like(solid).at[:, int(other["built"])].set(0.9).at[:, int(other["built"]) + 1].set(0.9)
+    carcass = jnp.zeros_like(solid)
+    if "carcass" in other:
+        carcass = carcass.at[other["carcass"][1], other["carcass"][0]].set(0.1)
     beating = jnp.array([0.0, float(other.get("beating", 0.0))])
     near = find_near(position, jnp.ones(2, dtype=bool), CONFIG)
-    seen = look_out(body, motion, jnp.array([0.2, 0.75]), jnp.zeros((2, 2)), beating, near, solid, built, CONFIG)
+    seen = look_out(body, motion, jnp.array([0.2, 0.75]), jnp.zeros((2, 2)), beating, near, solid, built, carcass, CONFIG)
     return dict(zip(SEEN, np.asarray(seen)[0, 0].tolist(), strict=True))
 
 
@@ -68,6 +71,23 @@ def test_an_eye_sees_rock() -> None:
     assert view((30.0, 5.0), wall=3)["rock"] > 0
 
 
+def test_an_eye_sees_a_carcass_anywhere_in_its_view_unless_rock_hides_it() -> None:
+    away = (30.0, 5.0)  # the other spore is out of sight
+    ahead, further = view(away, carcass=(1, 16)), view(away, carcass=(4, 16))
+    assert ahead["carcass"] > further["carcass"] > 0 == ahead["spore"] == ahead["rock"]
+    assert view(away, carcass=(2, 18))["carcass"] > 0  # to one side of the middle
+    assert view(away, carcass=(62, 21))["carcass"] == 0  # beside the spore, outside the view
+    assert view(away, carcass=(14, 16))["carcass"] == 0  # too far
+    assert view(away, carcass=(1, 16), eye=(0.0, 0.5, 0.0))["carcass"] == 0  # no eye
+    assert view(away, carcass=(5, 16), wall=1)["carcass"] == 0 < view(away, carcass=(5, 16))["carcass"]
+
+
+def test_an_eye_with_the_widest_and_longest_view_misses_no_carcass() -> None:
+    for angle in np.linspace(-1.35, 1.35, 23):
+        x, y = 62 + 9.5 * np.cos(angle), 16 + 9.5 * np.sin(angle)
+        assert view((30.0, 16.0), eye=(0.0, 1.5, 10.0), carcass=(round(x) % 64, round(y) % 32))["carcass"] > 0, angle
+
+
 def test_tables_say_what_each_part_of_the_body_is_and_feels() -> None:
     n = 40
     body = grow_bodies(random_recipes(jax.random.key(3), n, CONFIG))
@@ -81,7 +101,7 @@ def test_tables_say_what_each_part_of_the_body_is_and_feels() -> None:
     assert missing.any() and not missing.all()
     assert not np.asarray(pieces)[missing].any() and (np.asarray(pieces)[~missing][:, 0] == 1).all()
     assert not np.asarray(eyes)[:, 0].any() and not np.asarray(noses)[:, 0].any()
-    assert float(jnp.abs(pieces).max()) <= 1.001
+    assert float(jnp.abs(pieces[..., :19]).max()) <= 1.001
     np.testing.assert_allclose(np.asarray(pieces)[~missing][:, [9, 10, 11, 14, 16, 17]].sum(axis=1), 1.0, atol=1e-5)
     # the second nose sits on the tip of the first part, seen from the heading
     carries = ~missing[:, 0]
@@ -93,5 +113,6 @@ def test_tables_say_what_each_part_of_the_body_is_and_feels() -> None:
     assert [name(v) for v in noses[0, 1, :5]] == ["Pressure 2", "Food smell 2", "Dark food smell 2", "Carcass smell 2", "Scent 2"]
     seen = np.asarray(eyes)[np.asarray(body.eye_range[:, 1] > 0)]
     assert not len(seen) or [name(v) for v in seen[0, 1, : len(SEEN)]] == [f"Eye 2 {what}" for what in SEEN]
-    kept = [sense for sense in SENSES if sense[-1] not in "123456" and not sense.startswith("Eye")]
+    assert [name(v) for v in np.asarray(pieces)[carries][0, 0, 19:]] == ["Water ahead 1", "Water left 1"]
+    kept = [sense for sense in SENSES if not sense[-1].isdigit() and not sense.startswith("Eye")]
     assert [name(v) for v in whole[0]] == kept and noses.shape[1] == N_SENSORS

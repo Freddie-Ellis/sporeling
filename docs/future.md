@@ -4,19 +4,18 @@ Things to build or fix later, none of them started. When one is done, delete it 
 
 ## Asked for by Freddie
 
-- **Limbs that feel.** Each limb piece would feel the push of the water on it, and maybe its own wounds and what its glue is holding.
-  *Why:* today a piece only knows where it is, its stroke, what it is made of and whether its tip touches something, so a spore cannot directly feel whether a stroke is working.
-  *Catch:* it changes the brain's inputs. `TODO:` try adding the new inputs to existing brains with connections of strength 0, so today's spores still load and act as before.
+- **Limbs that feel wounds and their hold.** Each limb piece already feels the push of the water. It could also feel its own wounds and what its glue is holding.
+  *Catch:* it changes the brain's inputs, so older saved spores stop loading.
 
 - **A way back for brains without a core.** Let a family that lost its last core neuron now and then grow a small core again, wired in weakly so it does little harm at first.
   *Why:* today losing the core is a one-way door (`mutate_brain` in `genes.py`). In worlds 1 to 7 of run `20261222-170304-seed0` the average fell to 0 core neurons by a quarter to halfway
   through. In the run before (`20261222-165451-seed0`), 681 of the 684 spores born without a core came from one founder. Energy and lopsided mutation were not the cause; see "Brains without
   a core" in [devlog.md](devlog.md). *Catch:* it only reopens the door. If a core is no use in this world, it will be lost again.
-- **Smelling or seeing carcasses better.** *Why:* eyes see spores but not carcasses, and a collapsed spore smells the same as a dead one, so the smell is a poor guide; see "Starving beside the
-  dead" in [devlog.md](devlog.md). *Catch:* it changes the brain's inputs, as limbs that feel would, so do both at once.
+- **A smell that tells the dead from the living.** *Why:* eyes now see carcasses, but a collapsed spore, a wound and a carcass still smell the same; see "Starving beside the dead" in
+  [devlog.md](devlog.md). *Catch:* it changes the brain's inputs.
 
-- **Specialised training.** A few spores in a small world with one goal each, instead of survival: swim as fast as possible, be as agile as possible, fight, and so on. Each goal gets
-  its own setup and its own reward. *Waits for:* Freddie being happy with the physics and laws of the world. Not designed yet.
+- **Specialised training, the rest.** Five drills exist ([practice.md](practice.md)). Still to do: find out why practice ruins turning, finding food and eating a carcass, and add drills with several spores, such as fighting.
+  *Waits for:* the work on swimming cheaply.
 
 ## Proposed, not decided by Freddie
 

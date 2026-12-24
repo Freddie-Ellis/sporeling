@@ -290,7 +290,7 @@ def swim(
     load: Load,
     strength: jax.Array,
     config: WorldConfig,
-) -> tuple[Motion, jax.Array, jax.Array, jax.Array, jax.Array]:
+) -> tuple[Motion, jax.Array, jax.Array, jax.Array, jax.Array, jax.Array]:
     """One step under the forces from the water, from touching and from muscles.
 
     `effort` is (n, N_NERVES) in [-1, 1]: how hard the muscles on each nerve pull, in a rhythm that runs backwards when it is
@@ -298,7 +298,7 @@ def swim(
     now, `contact` the push of others and of rock on each spore, `load` the share of it that acts on limbs, and `strength` how
     much stronger than normal the muscles are.
     Returns the new motion, the force field on the water (equal and opposite), the work each spore's muscles and its
-    jets did, and how fast water passes each part and, last, the trunk, (n, N_PARTS + 1).
+    jets did, how fast water passes each part and, last, the trunk, (n, N_PARTS + 1), and the force of the water on each part, (n, N_PARTS, 2).
     """
     ny, nx = ux.shape
     flow = soften(jnp.stack([ux, uy], axis=-1), config.softness)
@@ -416,4 +416,4 @@ def swim(
     on_water = jnp.moveaxis(soften(deposit(-force, points, ny, nx), config.softness), -1, 0)
     whole = jnp.linalg.norm(slide[:, N_PARTS:].mean(axis=1), axis=-1, keepdims=True)
     passing = jnp.concatenate([jnp.linalg.norm(past_blade, axis=-1), whole], axis=1)
-    return moved, on_water, work * alive, squirted * alive, passing
+    return moved, on_water, work * alive, squirted * alive, passing, limb_force
